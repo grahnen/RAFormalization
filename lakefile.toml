@@ -1,0 +1,6 @@
+name = "RAFormalization"
+version = "0.1.0"
+defaultTargets = ["RAFormalization"]
+
+[[lean_lib]]
+name = "RAFormalization"
