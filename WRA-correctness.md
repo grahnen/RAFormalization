@@ -31,10 +31,17 @@ tuples. Rule 9 substitutes the source for the destination in both register
 positions and handles a self-copy as identity. No third status or test
 for merged registers is needed.
 
-A copy can make the two positions coincide. If the fact was visible,
-Rule 7 cannot consume it. If it was hidden, the scan already has an
-intermediate write and the equality connects the source to an earlier
-read on the path to that write.
+`Scan.read_register_iff` proves that the table gives all ways to move
+from the reading thread to a register on x. The completeness proof
+uses this theorem for both visible and hidden paths.
+
+`Scan.copy_read_iff` proves that scanning backward over a read from b
+and then a copy b := a, with a ≠ b, takes `S(a,θ,x)` to `S'(a,a,x)`
+exactly when S' = S. A visible result cannot trigger Rule 7. A hidden
+result connects the source to an earlier read on the path to the
+intermediate write. In `unsafe_of_copy_read_write`, the intermediate
+write can overwrite b because the earlier read has already taken its
+value from b and the final read still uses a.
 
 ## Soundness
 

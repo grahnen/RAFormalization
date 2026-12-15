@@ -37,9 +37,11 @@ inductive Scan : Op T X R → X → Summary T R → Summary T R → Prop
   | intermediate :
       a ≠ b → (cursor = .thread t ∨ cursor = .register b) →
       Scan (.write t x b) x ⟨status, a, cursor⟩ ⟨.hidden, a, .thread t⟩
+  /-- Rule 5. The read selects a different register and preserves status. -/
   | pending :
       a ≠ b →
       Scan (.read t x b) x ⟨status, a, .thread t⟩ ⟨status, a, .register b⟩
+  /-- Rule 6a. The read selects the target itself on an already hidden path. -/
   | sameSource :
       Scan (.read t x a) x ⟨.hidden, a, .thread t⟩ ⟨.hidden, a, .register a⟩
   | writeTransparent :
@@ -53,6 +55,46 @@ inductive Scan : Op T X R → X → Summary T R → Summary T R → Prop
   | copyRegister :
       Scan (.copy dst src) x ⟨status, a, .register b⟩
         ⟨status, copyRegister dst src a, .register (copyRegister dst src b)⟩
+
+/-- Exact thread-to-register cases for a read on the target variable.
+The selected register must be the one read, even on a hidden path. -/
+theorem Scan.read_register_iff {t : T} {x : X} {a b c : R} {s s' : Status} :
+    Scan (.read t x b) x ⟨s, a, .thread t⟩ ⟨s', a, .register c⟩ ↔
+      s' = s ∧ c = b ∧ (a ≠ b ∨ s = .hidden) := by
+  constructor
+  · intro step
+    cases step with
+    | differentRead ne _ => exact False.elim (ne rfl)
+    | pending ne => exact ⟨rfl, rfl, .inl ne⟩
+    | sameSource => exact ⟨rfl, rfl, .inr rfl⟩
+  · rintro ⟨rfl, rfl, allowed⟩
+    by_cases same : a = c
+    · subst c
+      cases allowed.resolve_left (fun ne ↦ ne rfl)
+      exact .sameSource
+    · exact .pending same
+
+/-- Rule 9 preserves status for both cursor kinds, including self-copies. -/
+theorem Scan.copy_status {dst src : R} {x : X} {after before : Summary T R}
+    (step : Scan (.copy dst src) x after before) : before.status = after.status := by
+  cases step <;> rfl
+
+/-- In the backward scan of a copy from a to b followed by a read of b, Rule 9 merges the
+two register positions. The merged tuple is hidden exactly when the
+incoming thread tuple was hidden. -/
+theorem Scan.copy_read_iff {t : T} {x : X} {a b : R} {s s' : Status} (ne : a ≠ b) :
+    (∃ mid, Scan (.read t x b) x ⟨s, a, .thread t⟩ mid ∧
+      Scan (.copy b a) x mid ⟨s', a, .register a⟩) ↔ s' = s := by
+  constructor
+  · rintro ⟨mid, read, copy⟩
+    have readStatus : mid.status = s := by cases read <;> rfl
+    exact copy.copy_status.trans readStatus
+  · intro eq
+    subst s'
+    refine ⟨⟨s, a, .register b⟩, .pending ne, ?_⟩
+    simpa [RA.copyRegister, ne] using
+      (Scan.copyRegister (T := T) (x := x) (status := s) (dst := b) (src := a)
+        (a := a) (b := b))
 
 /-- Rule 1 followed by the least closure under Figure 11. The path and
 round presentations use this same single-step relation. -/
@@ -237,19 +279,29 @@ theorem correct_iff_unsafe_iff_witness (M : Machine Q T X R) (valid : ValidGraph
   · intro equivalence _
     exact spec.trans (not_congr equivalence.symm)
 
-/-- The revised rules recover the reads-from edge through the alias in the
-completeness regression. -/
-theorem detects_alias_witness : Unsafe AliasCompleteness.machine := by
-  let m := AliasCompleteness.machine
-  have tail : Fact m 4 .visible 0 (.thread true) () :=
-    .seed AliasCompleteness.Edge.final
-  have viaMiddle : Fact m 3 .hidden 0 (.thread true) () :=
-    .step AliasCompleteness.Edge.intermediate (.intermediate (by decide) (Or.inl rfl)) tail
-  have throughRead : Fact m 2 .hidden 0 (.register 1) () :=
-    .step AliasCompleteness.Edge.bridge (.pending (by decide)) viaMiddle
-  have throughCopy : Fact m 1 .hidden 0 (.register 0) () :=
-    .step AliasCompleteness.Edge.copy .copyRegister throughRead
-  exact ⟨[], 0, 1, false, (), 0, .nil _, AliasCompleteness.Edge.source, Or.inr throughCopy⟩
+/-- The intervening write may overwrite the copy destination b or use
+another register. Only the final read's source a must survive it. -/
+theorem unsafe_of_copy_read_write {M : Machine Q T X R} {q₀ q₁ q₂ q₃ q₄ q₅}
+    {pre : List (Input T X R Unit)} {writer reader : T} {x : X} {a b c : R}
+    (path : Path M M.initial pre q₀)
+    (source : M.edge q₀ (.write writer x a) q₁)
+    (copy : M.edge q₁ (.copy b a) q₂)
+    (bridge : M.edge q₂ (.read reader x b) q₃)
+    (middle : M.edge q₃ (.write reader x c) q₄)
+    (finalRead : M.edge q₄ (.read reader x a) q₅)
+    (distinct : a ≠ b) (survives : a ≠ c) : Unsafe M := by
+  have hidden : Fact M q₃ .hidden a (.thread reader) x :=
+    .step middle (.intermediate survives (.inl rfl)) (.seed finalRead)
+  obtain ⟨⟨_, _, _⟩, readStep, copyStep⟩ :=
+    (Scan.copy_read_iff (t := reader) (x := x) (s := .hidden) distinct).mpr rfl
+  exact ⟨pre, q₀, q₁, writer, x, a, path, source,
+    .inr (.step copy copyStep (.step bridge readStep hidden))⟩
+
+/-- The original three-register regression is one instance of this pattern. -/
+theorem detects_alias_witness : Unsafe AliasCompleteness.machine :=
+  unsafe_of_copy_read_write (.nil _) AliasCompleteness.Edge.source
+    AliasCompleteness.Edge.copy AliasCompleteness.Edge.bridge
+    AliasCompleteness.Edge.intermediate AliasCompleteness.Edge.final (by decide) (by decide)
 
 /-- Without an intervening write, Rule 5 and a merging copy stay visible. -/
 theorem rejects_alias_false_positive : ¬ Unsafe CopyAlias.machine := by

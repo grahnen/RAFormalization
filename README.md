@@ -60,7 +60,7 @@ so every run satisfies WRA. The machine passes guarded preprocessing. Rules 1 an
 produce `hidden(a)(b)(x)` at the state after the copy. Rule 9 substitutes b by a and
 produces `hidden(a)(a)(x)` before the copy, which triggers rule 7. This derivation uses
 neither branch of rule 6. The corresponding ccchecker input is
-`../ccchecker/graphs/simple/figure11_copy_alias_counterexample.rm`.
+`../ccchecker/examples/wra_rules/rule5_copy.rm`.
 
 ## Verified two-status WRA saturation
 
@@ -68,6 +68,12 @@ Rule 5 preserves the incoming status and Rule 6 uses only the same-register
 branch. Only Rule 4 enters hidden. The [proof outline](WRA-correctness.md)
 explains the transparency conventions and the [audit](WRA-rule-audit.md)
 compares the earlier proposal.
+
+[Algorithm2](RAFormalization/Algorithm2.lean) proves both copy examples.
+`rejects_alias_false_positive` rules out a report for the one-write machine.
+`unsafe_of_copy_read_write` covers the intervening write in
+`../ccchecker/examples/wra_rules/rule5_copy_write.rm` as well as the
+three-register example in `AliasCompleteness`.
 
 [WraPreprocessing](RAFormalization/WraPreprocessing.lean) proves
 `Algorithm2.modelsWRA_iff_pipeline` for every machine over an unbounded

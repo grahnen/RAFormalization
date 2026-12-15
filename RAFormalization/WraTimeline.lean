@@ -248,7 +248,7 @@ theorem ready_of_rf {i j w : Nat} {x : X} {before after : Region}
       cases middleOp
       have origins : w ≠ i := Nat.ne_of_lt (pivotLater rfl)
       have scan := HasScan.step L (after := ⟨.visible, a, .thread t'⟩) read
-        (.pending (neqReg origins)) continuation
+        (Scan.read_register_iff.mpr ⟨rfl, rfl, .inl (neqReg origins)⟩) continuation
       obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
         target readerTag scan
       exact ⟨a', tag', Or.inr ⟨t, x, b, .visible, write, ⟨rfl, rfl⟩, back⟩⟩

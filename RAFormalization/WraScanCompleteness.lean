@@ -132,11 +132,8 @@ theorem ScanRun.prepend_hidden_read {M : Machine Q T X R} {q s f t x target src}
     {suffixOps : List (Input T X R Unit)}
     (read : M.edge q (.read t x src) s)
     (run : ScanRun M s suffixOps f x ⟨.hidden, target, .thread t⟩) :
-    ScanRun M q ((.read t x src, ()) :: suffixOps) f x ⟨.hidden, target, .register src⟩ := by
-  by_cases same : target = src
-  · subst src
-    exact .step read .sameSource run
-  · exact .step read (.pending same) run
+    ScanRun M q ((.read t x src, ()) :: suffixOps) f x ⟨.hidden, target, .register src⟩ :=
+  .step read (Scan.read_register_iff.mpr ⟨rfl, rfl, .inr rfl⟩) run
 
 /-- If the first happens-before hop is an earlier read of the source value,
 the revised rules follow that hop through any intervening copies. This is
