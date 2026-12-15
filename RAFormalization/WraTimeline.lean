@@ -54,27 +54,19 @@ theorem thread_gap {i j source : Nat} {x : X} {status : Status} {t : T} {a : R}
   obtain ⟨suffixOps, finish, run⟩ := scan
   exact ⟨b, store.trans tag, _, finish, ScanRun.prepend_thread path run orig⟩
 
-/-- Two cursors can cross a gap when their tags survive. Physical equality is
-required only for the old same-register rule; links retain their status. -/
+/-- Both registers can cross a gap whenever their values survive. -/
 theorem register_gap {i j source cursorSource : Nat} {x : X} {status : Status} {a b : R}
     (positive : 0 < i) (order : i ≤ j) (oldTarget : source < i) (oldCursor : cursorSource < i)
     (target : I.store j a = source) (cursor : I.store j b = cursorSource)
-    (allow : status = .link ∨ a = b ∨ source ≠ cursorSource)
     (scan : L.HasScan j x status a (.register b)) :
     ∃ a' b', I.store i a' = source ∧ I.store i b' = cursorSource ∧
       L.HasScan i x status a' (.register b') := by
   obtain ⟨ops, path, preserves⟩ := L.gap positive order
   obtain ⟨a', aOrigin, aTag⟩ := preserves a (by rwa [target])
   obtain ⟨b', bOrigin, bTag⟩ := preserves b (by rwa [cursor])
-  have guard : status = .link ∨ a = b ∨ a' ≠ b' := by
-    rcases allow with link | equal | different
-    · exact .inl link
-    · exact .inr (.inl equal)
-    · exact .inr (.inr (fun eq ↦ different ((aTag.trans target).symm.trans
-        (eq ▸ bTag.trans cursor))))
   obtain ⟨suffixOps, finish, run⟩ := scan
   exact ⟨a', b', aTag.trans target, bTag.trans cursor, _, finish,
-    ScanRun.prepend_register path run aOrigin bOrigin guard⟩
+    ScanRun.prepend_register path run aOrigin bOrigin⟩
 
 /-- Immediately after a write, its destination is the only register
 containing its fresh transition tag. -/
@@ -104,19 +96,20 @@ def Region.beforeStatus : Region → Status
   | .beforeMiddle | .middle => .hidden
   | .afterMiddle => .visible
 
-def RegisterMode (region : Region) (x y : X) (status : Status) (target cursor : R) : Prop :=
+/-- At the intermediate write the cursor is still visible. Rule 4
+changes its status only when the scan actually crosses this write. -/
+def RegisterMode (region : Region) (x y : X) (status : Status) : Prop :=
   match region with
   | .afterMiddle => y ≠ x ∧ status = .visible
-  | .middle => y = x ∧ status = .hidden
-  | .beforeMiddle => (y ≠ x ∧ status = .hidden) ∨
-      (y = x ∧ (status = .link ∨ status = .hidden ∧ target = cursor))
+  | .middle => y = x ∧ status = .visible
+  | .beforeMiddle => status = .hidden
 
 /-- A ready scan at the cut immediately after a selected graph event. -/
 def Ready (i source : Nat) (x : X) (region : Region) : Prop :=
   ∃ a, I.store (i + 1) a = source ∧
     ((∃ t, I.thread i = some t ∧ L.HasScan (i + 1) x region.afterStatus a (.thread t)) ∨
       ∃ t y b status, L.operation i = some (.write t y b) ∧
-        RegisterMode region x y status a b ∧ L.HasScan (i + 1) x status a (.register b))
+        RegisterMode region x y status ∧ L.HasScan (i + 1) x status a (.register b))
 
 private theorem register_unchanged_at_write {i w : Nat} {t : T} {y : X} {a b : R}
     (write : L.operation i = some (.write t y b)) (older : w < i)
@@ -169,17 +162,17 @@ theorem ready_before_thread {i w : Nat} {x : X} {region : Region} {t : T}
     cases region with
     | afterMiddle =>
       obtain ⟨var, rfl⟩ := mode
-      exact HasScan.step L write (.differentWrite (Ne.symm var) different
-        (by intro impossible; cases impossible)) scan
+      exact HasScan.step L write (.differentWrite (Ne.symm var) different) scan
     | middle =>
       obtain ⟨rfl, rfl⟩ := mode
       exact HasScan.step L write (.intermediate different (.inr rfl)) scan
     | beforeMiddle =>
-      rcases mode with ⟨var, rfl⟩ | ⟨rfl, rfl | ⟨rfl, _⟩⟩
-      · exact HasScan.step L write (.differentWrite (Ne.symm var) different
-          (by intro impossible; cases impossible)) scan
-      · exact HasScan.step L write (.intermediate different (.inr rfl)) scan
-      · exact HasScan.step L write (.intermediate different (.inr rfl)) scan
+      change status = .hidden at mode
+      subst status
+      by_cases same : y = x
+      · subst y
+        exact HasScan.step L write (.intermediate different (.inr rfl)) scan
+      · exact HasScan.step L write (.differentWrite (Ne.symm same) different) scan
 
 inductive AdjacentRegion : Region → Region → Prop
   | before : AdjacentRegion .beforeMiddle .beforeMiddle
@@ -202,11 +195,10 @@ private theorem rf_gap {i j w : Nat} {x y : X} {t : T} {status : Status} {a src 
     (positive : 0 < i) (order : i < j) (notEarlier : w ≤ i)
     (write : L.operation i = some (.write t y b))
     (target : I.store j a = w) (cursor : I.store j src = i)
-    (allow : status = .link ∨ a = src ∨ w ≠ i)
     (scan : L.HasScan j x status a (.register src)) :
     ∃ a', I.store (i + 1) a' = w ∧ L.HasScan (i + 1) x status a' (.register b) := by
   obtain ⟨a', b', target', cursor', scan'⟩ := L.register_gap (i := i + 1) (by omega)
-    (by omega) (by omega) (by omega) target cursor allow scan
+    (by omega) (by omega) (by omega) target cursor scan
   have eq := L.written_register positive write cursor'
   subst b'
   exact ⟨a', target', scan'⟩
@@ -245,45 +237,32 @@ theorem ready_of_rf {i j w : Nat} {x : X} {before after : Region}
     | after =>
       have diff : y ≠ x := fun equal ↦ later rfl (writeX equal)
       have origins := neqAtDiffVar diff
-      have scan := HasScan.step L read (.differentRead (Ne.symm diff) (neqReg origins)
-        (show Status.visible ≠ .link by intro no; cases no)) continuation
+      have scan := HasScan.step L (after := ⟨.visible, a, .thread t'⟩) read
+        (.differentRead (Ne.symm diff) (neqReg origins)) continuation
       obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
-        target readerTag (Or.inr (Or.inr origins)) scan
+        target readerTag scan
       exact ⟨a', tag', Or.inr ⟨t, y, b, .visible, write, ⟨diff, rfl⟩, back⟩⟩
     | leave =>
       obtain ⟨tw, aw, middleOp⟩ := L.write (middleI rfl)
       rw [write] at middleOp
       cases middleOp
       have origins : w ≠ i := Nat.ne_of_lt (pivotLater rfl)
-      have scan := HasScan.step L read (.pending (neqReg origins)
-        (show Status.visible ≠ .link by intro no; cases no)) continuation
+      have scan := HasScan.step L (after := ⟨.visible, a, .thread t'⟩) read
+        (.pending (neqReg origins)) continuation
       obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
-        target readerTag (Or.inr (Or.inr origins)) scan
-      exact ⟨a', tag', Or.inr ⟨t, x, b, .hidden, write, ⟨rfl, rfl⟩, back⟩⟩
+        target readerTag scan
+      exact ⟨a', tag', Or.inr ⟨t, x, b, .visible, write, ⟨rfl, rfl⟩, back⟩⟩
     | before =>
-      by_cases equalVar : y = x
-      · subst y
-        by_cases equalReg : a = src
-        · subst src
-          have equalTag : w = i := target.symm.trans readerTag
-          have scan := HasScan.step L read .sameSource continuation
-          obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
-            target readerTag (Or.inr (Or.inl rfl)) scan
-          have equal : a' = b := L.written_register (by omega) write (tag'.trans equalTag)
-          exact ⟨a', tag', Or.inr ⟨t, x, b, .hidden, write,
-            Or.inr ⟨rfl, Or.inr ⟨rfl, equal⟩⟩, back⟩⟩
-        · have scan := HasScan.step L read (.followLink equalReg) continuation
-          obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
-            target readerTag (Or.inl rfl) scan
-          exact ⟨a', tag', Or.inr ⟨t, x, b, .link, write,
-            Or.inr ⟨rfl, Or.inl rfl⟩, back⟩⟩
-      · have origins := neqAtDiffVar equalVar
-        have scan := HasScan.step L read (.differentRead (Ne.symm equalVar) (neqReg origins)
-          (show Status.hidden ≠ .link by intro no; cases no)) continuation
-        obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
-          target readerTag (Or.inr (Or.inr origins)) scan
-        exact ⟨a', tag', Or.inr ⟨t, y, b, .hidden, write,
-          Or.inl ⟨equalVar, rfl⟩, back⟩⟩
+      have scan : L.HasScan j x .hidden a (.register src) := by
+        by_cases equalVar : y = x
+        · subst y
+          obtain ⟨ops, finish, run⟩ := continuation
+          exact ⟨_, finish, ScanRun.prepend_hidden_read (L.edge read) run⟩
+        · exact HasScan.step L read
+            (.differentRead (Ne.symm equalVar) (neqReg (neqAtDiffVar equalVar))) continuation
+      obtain ⟨a', tag', back⟩ := L.rf_gap (by omega) order notEarlier write
+        target readerTag scan
+      exact ⟨a', tag', Or.inr ⟨t, y, b, .hidden, write, rfl, back⟩⟩
   · rw [read] at impossible
     cases impossible
 
@@ -377,10 +356,9 @@ private theorem ready_rejects {w : Nat} {x : X}
     exact Or.inl run.fact
   · rw [write] at eq
     cases eq
-    rcases mode with ⟨different, _⟩ | ⟨_, rfl | ⟨rfl, _⟩⟩
-    · exact False.elim (different rfl)
-    · exact Or.inr (Or.inr run.fact)
-    · exact Or.inr (Or.inl run.fact)
+    change status = .hidden at mode
+    subst status
+    exact Or.inr run.fact
 
 /-- Completeness of the revised rule system on every correctly indexed
 concrete timeline. A canonical violating path compiles to an Unsafe derivation. -/

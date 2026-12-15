@@ -63,12 +63,20 @@ theorem Graph.SRA.toRA {g : Graph X} (h : g.SRA) : g.RA := by
   intro a b e
   exact e.elim Or.inl (fun co ↦ Or.inr ⟨x, co⟩)
 
-/-- The coherence edges required by Figure 6. -/
+/-- Figure 6 as displayed. When read c is added, the unprimed po and rf
+are the relations on the prefix strictly before c. The new rf edge a → c
+selects the source but is not in that prefix. See PAPER-ERRORS.md. -/
 def Graph.required (g : Graph X) (writeOn : X → Nat → Prop) (x : X) : Rel :=
+  fun b a ↦ writeOn x b ∧ writeOn x a ∧ b ≠ a ∧
+    ∃ c, b < c ∧ a < c ∧ g.rf a c ∧ Reach (restrict c (join g.po g.rf)) b c
+
+/-- The additional constraint described in Section 2.3.2 uses the updated
+relations. The unprimed test in the displayed rule cannot imply WRA. -/
+def Graph.updatedRequired (g : Graph X) (writeOn : X → Nat → Prop) (x : X) : Rel :=
   fun b a ↦ writeOn x b ∧ writeOn x a ∧ b ≠ a ∧ ∃ c, g.hb b c ∧ g.rf a c
 
 theorem Graph.RA.toWRA {g : Graph X} {writeOn : X → Nat → Prop}
-    (h : g.RA) (required : ∀ x a b, g.required writeOn x a b → g.co x a b) :
+    (h : g.RA) (required : ∀ x a b, g.updatedRequired writeOn x a b → g.co x a b) :
     g.WRA writeOn := by
   refine ⟨h.1, ?_⟩
   rintro ⟨x, a, b, c, wa, wb, ab, bc, ac⟩

@@ -45,14 +45,12 @@ theorem ScanRun.prepend_thread {M : Machine Q T X R} {q s f x status a b t}
       have eq : copyRegister dst src c = b := Option.some.inj pred
       exact eq ▸ ScanRun.step edge Scan.copyThread next
 
-/-- A gap can also be crossed while tracking two source values. A speculative
-obligation requires distinct origins, whereas an established link may alias. -/
+/-- Rewind both registers, including when they have the same origin. -/
 theorem ScanRun.prepend_register {M : Machine Q T X R} {q s f x status a b a' b'}
     {prefixOps suffixOps : List (Input T X R Unit)}
     (path : Path M q prefixOps s)
     (suffixRun : ScanRun M s suffixOps f x ⟨status, a, .register b⟩)
-    (target : origin prefixOps a = some a') (cursor : origin prefixOps b = some b')
-    (guard : status = .link ∨ a = b ∨ a' ≠ b') :
+    (target : origin prefixOps a = some a') (cursor : origin prefixOps b = some b') :
     ScanRun M q (prefixOps ++ suffixOps) f x ⟨status, a', .register b'⟩ := by
   induction path generalizing a' b' with
   | nil =>
@@ -64,16 +62,7 @@ theorem ScanRun.prepend_register {M : Machine Q T X R} {q s f x status a b a' b'
     cases value
     obtain ⟨c, tc, pc⟩ := origin_cons_some target
     obtain ⟨d, td, pd⟩ := origin_cons_some cursor
-    have guardTail : status = .link ∨ a = b ∨ c ≠ d := by
-      rcases guard with link | equal | origins
-      · exact .inl link
-      · exact .inr (.inl equal)
-      · right
-        right
-        intro eq
-        subst d
-        exact origins (Option.some.inj (pc.symm.trans pd))
-    have next := ih suffixRun tc td guardTail
+    have next := ih suffixRun tc td
     cases op with
     | read thread var src =>
       have ec : c = a' := Option.some.inj pc
@@ -96,14 +85,7 @@ theorem ScanRun.prepend_register {M : Machine Q T X R} {q s f x status a b a' b'
     | copy dst src =>
       have ec : copyRegister dst src c = a' := Option.some.inj pc
       have ed : copyRegister dst src d = b' := Option.some.inj pd
-      have allowed : status = .link ∨ c = d ∨
-          copyRegister dst src c ≠ copyRegister dst src d := by
-        rcases guard with link | equal | distinct
-        · exact .inl link
-        · subst b
-          exact .inr (.inl (Option.some.inj (tc.symm.trans td)))
-        · exact .inr (.inr (fun eq ↦ distinct (ec.symm.trans (eq.trans ed))))
-      exact ec ▸ ed ▸ ScanRun.step edge (.copyRegister allowed) next
+      exact ec ▸ ed ▸ ScanRun.step edge .copyRegister next
 
 private theorem tagged_origin (n : Nat) (ops : List (Input T X R A)) (reg : R) :
     origin (tag n ops) reg = origin ops reg := by
@@ -146,16 +128,15 @@ theorem older_tag_rewinds {A : Type} (n : Nat) (mem : R → Nat × A)
 /-- A same-variable reads-from hop can be taken after an intermediate write
 has been identified. The register may differ from the final target until
 the intervening copies have been traced back. -/
-theorem ScanRun.prepend_link_read {M : Machine Q T X R} {q s f t x target src}
+theorem ScanRun.prepend_hidden_read {M : Machine Q T X R} {q s f t x target src}
     {suffixOps : List (Input T X R Unit)}
     (read : M.edge q (.read t x src) s)
     (run : ScanRun M s suffixOps f x ⟨.hidden, target, .thread t⟩) :
-    ∃ status, (status = .link ∨ status = .hidden ∧ target = src) ∧
-      ScanRun M q ((.read t x src, ()) :: suffixOps) f x ⟨status, target, .register src⟩ := by
+    ScanRun M q ((.read t x src, ()) :: suffixOps) f x ⟨.hidden, target, .register src⟩ := by
   by_cases same : target = src
   · subst src
-    exact ⟨.hidden, Or.inr ⟨rfl, rfl⟩, .step read .sameSource run⟩
-  · exact ⟨.link, Or.inl rfl, .step read (.followLink same) run⟩
+    exact .step read .sameSource run
+  · exact .step read (.pending same) run
 
 /-- If the first happens-before hop is an earlier read of the source value,
 the revised rules follow that hop through any intervening copies. This is
@@ -170,13 +151,8 @@ theorem unsafe_of_alias_link {M : Machine Q T X R} {q s p u f}
     (committed : ScanRun M u suffixOps f x ⟨.hidden, target, .thread readThread⟩)
     (targetOrigin : origin gap target = some a) (earlyOrigin : origin gap src = some a) :
     Unsafe M := by
-  obtain ⟨status, phase, afterRead⟩ := ScanRun.prepend_link_read read committed
-  have allowed : status = .link ∨ target = src ∨ a ≠ a :=
-    phase.elim Or.inl (fun hidden ↦ Or.inr (Or.inl hidden.2))
-  have scan := ScanRun.prepend_register gapPath afterRead targetOrigin earlyOrigin allowed
-  refine ⟨pre, q, s, sourceThread, x, a, prefixPath, sourceWrite, Or.inr ?_⟩
-  rcases phase with rfl | ⟨rfl, _⟩
-  · exact Or.inr scan.fact
-  · exact Or.inl scan.fact
+  have afterRead := ScanRun.prepend_hidden_read read committed
+  have scan := ScanRun.prepend_register gapPath afterRead targetOrigin earlyOrigin
+  exact ⟨pre, q, s, sourceThread, x, a, prefixPath, sourceWrite, Or.inr scan.fact⟩
 
 end RA.Algorithm2

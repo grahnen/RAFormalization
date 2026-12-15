@@ -57,6 +57,12 @@ def programOrder (es : List (Event T X A)) : Rel :=
 def writeOn (es : List (Event T X A)) (x : X) (i : Nat) : Prop :=
   ∃ e ∈ es[i]?, e.kind = .write ∧ e.var = x
 
+/-- Section 2.2. Only writes on the same variable must use distinct
+values. Tagging below is a stronger construction used in Lemma 2.3. -/
+def Differentiated (es : List (Event T X A)) : Prop :=
+  ∀ (i j : Nat) (w w' : Event T X A), es[i]? = some w → es[j]? = some w' →
+    w.kind = .write → w'.kind = .write → w.var = w'.var → w.value = w'.value → i = j
+
 /-- Reads-from choices match prior writes. Initial values have no reads-from source here,
 following the no-initial-read convention of Section 2.3.1. -/
 def ReadsFrom (es : List (Event T X A)) (rf : Rel) : Prop :=
@@ -96,7 +102,8 @@ theorem writeOn_map (es : List (Event T X A)) (f : A → B) :
   simp only [writeOn, List.getElem?_map]
   cases es[i]? <;> simp [Event.map]
 
-/-- Coherence requirements induced by all the reads of a completed trace. -/
+/-- Figures 6–7. Threadless initial writes are implicit. Under the
+no-initial-read convention they have no incident edges in these rules. -/
 def traceGraph (es : List (Event T X A)) (rf : Rel) : Graph X :=
   let base : Graph X := ⟨programOrder es, rf, fun _ _ _ ↦ False⟩
   { base with co := base.required (writeOn es) }
@@ -163,7 +170,7 @@ theorem Path.tag {Q : Type} {M : Machine Q T X R} {p q : Q} {xs : List (Input T 
 
 variable [DecidableEq R]
 
-private theorem tagged_write_lower (mem : R → Nat × A)
+theorem tagged_write_lower (mem : R → Nat × A)
     (xs : List (Input T X R A)) {n : Nat} {e : Event T X (Nat × A)}
     (h : e ∈ events mem (tag n xs)) (kind : e.kind = .write) : n ≤ e.value.1 := by
   induction xs generalizing n mem with

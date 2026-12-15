@@ -382,7 +382,7 @@ theorem unsafe_of_witness (M : Machine Q T X R) (witness : HasWitness M) : Unsaf
 
 /-- Proposition 3.9 for the revised single-tuple WRA saturation rules.
 Successful preprocessing supplies a well-formed graph for each tagged run. -/
-theorem correct (M : Machine Q T X R) : Correct M := by
+theorem correct (M : Machine Q T X R) : CorrectAll M := by
   intro valid
   constructor
   · exact sound M
@@ -394,7 +394,7 @@ theorem correct (M : Machine Q T X R) : Correct M := by
     exact noFlag (unsafe_of_witness M ⟨A, zero, q, ops, rf, path, wellFormed, bad⟩)
 
 /-- Expanded statement of the verified equivalence, with both endpoints named. -/
-theorem modelsWRA_iff_no_unsafe (M : Machine Q T X R) (valid : Preprocessed M) :
+theorem modelsWRA_iff_no_unsafe (M : Machine Q T X R) (valid : ValidGraphs M) :
     (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ Unsafe M :=
   correct M valid
 

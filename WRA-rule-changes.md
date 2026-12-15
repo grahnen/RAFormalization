@@ -1,8 +1,12 @@
-# Changes to the WRA checking rules
+# Earlier three-status WRA proposal
+
+> This note records the earlier design at `eaacd60`. The current Lean proof
+> uses [two statuses](WRA-correctness.md). See the [rule audit](WRA-rule-audit.md)
+> for which changes remain necessary.
 
 This note describes the changes to the ghost-read and variable-mismatch
 preprocessing rules (Figures 9 and 10) and the WRA saturation rules (Figure 11).
-Rule numbers refer to the [paper](../SI_TCS_main_RA.pdf).
+Rule numbers refer to the SI TCS paper.
 
 The WRA pass searches for two distinct writes `w` and `m` to the same
 variable `x`, and a read `r` of `x` that takes its value from `w`. A
@@ -165,4 +169,4 @@ initialized runs satisfy WRA. It also proves that a finite tuple space
 has a saturated round giving that verdict. The theorem is about the
 formal rule system. The correspondence with the Rust implementation
 and the runtime bound are separate from that proof.
-[Lean theorem](RAFormalization/WraSaturation.lean#L129) · [Proof outline](WRA-correctness.md)
+The original theorem and proof outline are in the version at `eaacd60`.

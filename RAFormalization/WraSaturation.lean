@@ -1,6 +1,6 @@
 import RAFormalization.WraConcreteTimeline
 
-/-! The fixed-point schedule in Algorithm 2 and its verified verdict. -/
+/-! The fixed-point schedule in Algorithm 2. -/
 
 namespace RA.Algorithm2
 
@@ -101,39 +101,35 @@ theorem finite_saturation (M : Machine Q T X R) (keys : List (Key Q T X R))
 def ReportsIn (M : Machine Q T X R) (n : Nat) : Prop :=
   ∃ (pre : List (Input T X R Unit)), ∃ q s t x a,
     Path M M.initial pre q ∧ M.edge q (.write t x a) s ∧
-      (Round M n ⟨s, x, ⟨.hidden, a, .thread t⟩⟩ ∨
-        Round M n ⟨s, x, ⟨.hidden, a, .register a⟩⟩ ∨
-        Round M n ⟨s, x, ⟨.link, a, .register a⟩⟩)
+    (Round M n ⟨s, x, ⟨.hidden, a, .thread t⟩⟩ ∨
+      Round M n ⟨s, x, ⟨.hidden, a, .register a⟩⟩)
 
 theorem reports_iff_unsafe (M : Machine Q T X R) :
     (∃ n, ReportsIn M n) ↔ Unsafe M := by
   constructor
   · rintro ⟨n, pre, q, s, t, x, a, path, write, report⟩
     refine ⟨pre, q, s, t, x, a, path, write, ?_⟩
-    rcases report with thread | reg | link
+    rcases report with thread | reg
     · exact .inl (round_holds thread)
-    · exact .inr (.inl (round_holds reg))
-    · exact .inr (.inr (round_holds link))
+    · exact .inr (round_holds reg)
   · rintro ⟨pre, q, s, t, x, a, path, write, fact⟩
-    rcases fact with thread | reg | link
+    rcases fact with thread | reg
     · obtain ⟨n, found⟩ := (eventually_iff_holds (key := ⟨s, x, ⟨.hidden, a, .thread t⟩⟩)).mpr thread
       exact ⟨n, pre, q, s, t, x, a, path, write, .inl found⟩
     · obtain ⟨n, found⟩ := (eventually_iff_holds (key := ⟨s, x, ⟨.hidden, a, .register a⟩⟩)).mpr reg
-      exact ⟨n, pre, q, s, t, x, a, path, write, .inr (.inl found)⟩
-    · obtain ⟨n, found⟩ := (eventually_iff_holds (key := ⟨s, x, ⟨.link, a, .register a⟩⟩)).mpr link
-      exact ⟨n, pre, q, s, t, x, a, path, write, .inr (.inr found)⟩
+      exact ⟨n, pre, q, s, t, x, a, path, write, .inr found⟩
 
 /-- The end-to-end verdict of revised Algorithm 2 after preprocessing:
 every initialized run satisfies WRA exactly when no saturation round
 reports Unsafe. -/
-theorem modelsWRA_iff_no_report (M : Machine Q T X R) (valid : Preprocessed M) :
+theorem modelsWRA_iff_no_report (M : Machine Q T X R) (valid : ValidGraphs M) :
     (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ ∃ n, ReportsIn M n :=
   (modelsWRA_iff_no_unsafe M valid).trans (not_congr (reports_iff_unsafe M).symm)
 
 /-- On a finite tuple space the verified verdict can be read at a single
 saturated round. -/
 theorem modelsWRA_iff_no_saturated_report (M : Machine Q T X R)
-    (valid : Preprocessed M) (keys : List (Key Q T X R)) (covers : ∀ key, key ∈ keys) :
+    (valid : ValidGraphs M) (keys : List (Key Q T X R)) (covers : ∀ key, key ∈ keys) :
     ∃ n, (∀ key, Round M n key ↔ key.Holds M) ∧
       ((∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ ReportsIn M n) := by
   obtain ⟨n, fixed⟩ := finite_saturation M keys covers
@@ -141,13 +137,11 @@ theorem modelsWRA_iff_no_saturated_report (M : Machine Q T X R)
     constructor
     · intro flag
       exact (reports_iff_unsafe M).mp ⟨n, flag⟩
-    · rintro ⟨pre, q, s, t, x, a, path, write, thread | reg | link⟩
+    · rintro ⟨pre, q, s, t, x, a, path, write, thread | reg⟩
       · exact ⟨pre, q, s, t, x, a, path, write,
           .inl ((fixed ⟨s, x, ⟨.hidden, a, .thread t⟩⟩).mpr thread)⟩
       · exact ⟨pre, q, s, t, x, a, path, write,
-          .inr (.inl ((fixed ⟨s, x, ⟨.hidden, a, .register a⟩⟩).mpr reg))⟩
-      · exact ⟨pre, q, s, t, x, a, path, write,
-          .inr (.inr ((fixed ⟨s, x, ⟨.link, a, .register a⟩⟩).mpr link))⟩
+          .inr ((fixed ⟨s, x, ⟨.hidden, a, .register a⟩⟩).mpr reg)⟩
   exact ⟨n, fixed, (modelsWRA_iff_no_unsafe M valid).trans (not_congr report.symm)⟩
 
 end RA.Algorithm2

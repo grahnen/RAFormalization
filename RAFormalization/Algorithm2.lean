@@ -1,16 +1,16 @@
 import RAFormalization.WraSpec
+import RAFormalization.RevisedWra
 import RAFormalization.Figure11
 import RAFormalization.AliasCompleteness
 import RAFormalization.CopyAlias
 
-/-! A relational specification of the revised WRA pass of Algorithm 2. -/
+/-! Algorithm 2 with the two-status repair of Figure 11. -/
 
 namespace RA.Algorithm2
 
 inductive Status where
   | visible
   | hidden
-  | link
   deriving DecidableEq
 
 inductive Cursor (T R : Type) where
@@ -19,43 +19,64 @@ inductive Cursor (T R : Type) where
 
 variable {Q T X R : Type} [DecidableEq R]
 
-/-- The link state remembers a same-variable read that leads to an already
-established intermediate write. -/
+structure Summary (T R : Type) where
+  status : Status
+  target : R
+  cursor : Cursor T R
+
+/-- Rule 4 alone enters hidden. Rule 5 preserves the status and Rule 6
+requires the same register. Rules 8 and 8′ preserve all unaffected facts,
+including equal registers. Rule 9 is typed substitution, also on self-copies. -/
+inductive Scan : Op T X R → X → Summary T R → Summary T R → Prop
+  | differentRead :
+      x ≠ y → a ≠ b →
+      Scan (.read t y b) x ⟨status, a, .thread t⟩ ⟨status, a, .register b⟩
+  | differentWrite :
+      x ≠ y → a ≠ b →
+      Scan (.write t y b) x ⟨status, a, .register b⟩ ⟨status, a, .thread t⟩
+  | intermediate :
+      a ≠ b → (cursor = .thread t ∨ cursor = .register b) →
+      Scan (.write t x b) x ⟨status, a, cursor⟩ ⟨.hidden, a, .thread t⟩
+  | pending :
+      a ≠ b →
+      Scan (.read t x b) x ⟨status, a, .thread t⟩ ⟨status, a, .register b⟩
+  | sameSource :
+      Scan (.read t x a) x ⟨.hidden, a, .thread t⟩ ⟨.hidden, a, .register a⟩
+  | writeTransparent :
+      a ≠ c → cursor ≠ .register c →
+      Scan (.write t y c) x ⟨status, a, cursor⟩ ⟨status, a, cursor⟩
+  | readTransparent :
+      Scan (.read t y c) x ⟨status, a, cursor⟩ ⟨status, a, cursor⟩
+  | copyThread :
+      Scan (.copy dst src) x ⟨status, a, .thread t⟩
+        ⟨status, copyRegister dst src a, .thread t⟩
+  | copyRegister :
+      Scan (.copy dst src) x ⟨status, a, .register b⟩
+        ⟨status, copyRegister dst src a, .register (copyRegister dst src b)⟩
+
+/-- Rule 1 followed by the least closure under Figure 11. The path and
+round presentations use this same single-step relation. -/
 inductive Fact (M : Machine Q T X R) : Q → Status → R → Cursor T R → X → Prop
   | seed :
       M.edge q (.read t x a) s → Fact M q .visible a (.thread t) x
-  | differentRead :
-      M.edge q (.read t y b) s → x ≠ y → a ≠ b → status ≠ .link →
-      Fact M s status a (.thread t) x → Fact M q status a (.register b) x
-  | differentWrite :
-      M.edge q (.write t y b) s → x ≠ y → a ≠ b → status ≠ .link →
-      Fact M s status a (.register b) x → Fact M q status a (.thread t) x
-  | intermediate :
-      M.edge q (.write t x b) s → a ≠ b →
-      (cursor = .thread t ∨ cursor = .register b) →
-      Fact M s status a cursor x → Fact M q .hidden a (.thread t) x
-  | pending :
-      M.edge q (.read t x b) s → a ≠ b → status ≠ .link →
-      Fact M s status a (.thread t) x → Fact M q .hidden a (.register b) x
-  | sameSource :
-      M.edge q (.read t x a) s → Fact M s .hidden a (.thread t) x →
-      Fact M q .hidden a (.register a) x
-  | followLink :
-      M.edge q (.read t x b) s → a ≠ b → Fact M s .hidden a (.thread t) x →
-      Fact M q .link a (.register b) x
-  | readTransparent :
-      M.edge q (.read t y b) s → Fact M s status a cursor x → Fact M q status a cursor x
-  | writeTransparent :
-      M.edge q (.write t y b) s → a ≠ b → cursor ≠ .register b →
-      Fact M s status a cursor x → Fact M q status a cursor x
-  | copyThread :
-      M.edge q (.copy dst src) s → Fact M s status a (.thread t) x →
-      Fact M q status (if a = dst then src else a) (.thread t) x
-  | copyRegister :
-      M.edge q (.copy dst src) s →
-      (status = .link ∨ a = b ∨ (if a = dst then src else a) ≠ (if b = dst then src else b)) →
-      Fact M s status a (.register b) x →
-      Fact M q status (if a = dst then src else a) (.register (if b = dst then src else b)) x
+  | step :
+      M.edge q op s → Scan op x ⟨status, a, cursor⟩ ⟨status', a', cursor'⟩ →
+      Fact M s status a cursor x → Fact M q status' a' cursor' x
+
+/-- Every propagation step rewinds the first register along its actual store
+dependency. In particular a write to the tracked register cannot be skipped. -/
+theorem Scan.target_predecessor {op : Op T X R} {x after before}
+    (scan : Scan op x after before) : predecessor op after.target = some before.target := by
+  cases scan with
+  | differentRead => rfl
+  | differentWrite _ ne => simp [predecessor, ne]
+  | intermediate ne _ => simp [predecessor, ne]
+  | pending => rfl
+  | sameSource => rfl
+  | readTransparent => rfl
+  | writeTransparent ne _ => simp [predecessor, ne]
+  | copyThread => rfl
+  | copyRegister => rfl
 
 /-- The target-register invariant from Appendix B.1. Every derived fact
 has a suffix that reads the current contents of its first register on x. -/
@@ -63,19 +84,7 @@ theorem Fact.targetLive {M : Machine Q T X R} {q status a cursor x}
     (fact : Fact M q status a cursor x) : Live M q a x := by
   induction fact with
   | seed edge => exact .read edge
-  | differentRead edge _ _ _ _ ih => exact .back edge rfl ih
-  | differentWrite edge _ ne _ _ ih =>
-    exact .back edge (by simp [predecessor, ne]) ih
-  | intermediate edge ne _ _ ih =>
-    exact .back edge (by simp [predecessor, ne]) ih
-  | pending edge _ _ _ ih => exact .back edge rfl ih
-  | sameSource edge _ ih => exact .back edge rfl ih
-  | followLink edge _ _ ih => exact .back edge rfl ih
-  | readTransparent edge _ ih => exact .back edge rfl ih
-  | writeTransparent edge ne _ _ ih =>
-    exact .back edge (by simp [predecessor, ne]) ih
-  | copyThread edge _ ih => exact .back edge rfl ih
-  | copyRegister edge _ _ ih => exact .back edge rfl ih
+  | step edge scan _ ih => exact .back edge scan.target_predecessor ih
 
 /-- Every possible target read can seed a visible thread fact, carried
 backward through the operations that preserve the target's value. -/
@@ -91,14 +100,14 @@ theorem visible_of_targetLive {M : Machine Q T X R} {q a x} (live : Live M q a x
       · simp [predecessor, equal] at pred
       · have eq : a = b := by simpa [predecessor, equal] using pred
         subst b
-        exact ⟨t, .writeTransparent edge equal (by intro impossible; cases impossible) fact⟩
+        exact ⟨t, .step edge (.writeTransparent equal (by intro impossible; cases impossible)) fact⟩
     | read thread var src =>
       have eq : a = b := by simpa [predecessor] using pred
       subst b
-      exact ⟨t, .readTransparent edge fact⟩
+      exact ⟨t, .step edge .readTransparent fact⟩
     | copy dst src =>
-      have eq : (if a = dst then src else a) = b := by simpa [predecessor] using pred
-      exact ⟨t, eq ▸ Fact.copyThread edge fact⟩
+      have eq : copyRegister dst src a = b := by exact Option.some.inj pred
+      exact ⟨t, eq ▸ Fact.step edge .copyThread fact⟩
 
 /-- The target-origin component of the visible invariant, with the destination
 thread existentially quantified. -/
@@ -115,67 +124,42 @@ theorem Fact.cursorLive {M : Machine Q T X R} {q status a cursor x}
   | seed _ =>
     intro _ eq
     cases eq
-  | differentRead edge _ _ _ _ _ =>
-    rintro _ ⟨⟩
-    exact ⟨_, .read edge⟩
-  | differentWrite _ _ _ _ _ _ =>
-    intro _ eq
-    cases eq
-  | intermediate _ _ _ _ _ =>
-    intro _ eq
-    cases eq
-  | pending edge _ _ _ _ =>
-    rintro _ ⟨⟩
-    exact ⟨_, .read edge⟩
-  | sameSource edge _ _ =>
-    rintro _ ⟨⟩
-    exact ⟨_, .read edge⟩
-  | followLink edge _ _ _ =>
-    rintro _ ⟨⟩
-    exact ⟨_, .read edge⟩
-  | readTransparent edge _ ih =>
-    intro b eq
-    obtain ⟨y, live⟩ := ih eq
-    exact ⟨y, .back edge rfl live⟩
-  | writeTransparent edge _ ne _ ih =>
-    rintro b rfl
-    obtain ⟨y, live⟩ := ih rfl
-    have registerNe : b ≠ _ := fun equal ↦ ne (congrArg Cursor.register equal)
-    exact ⟨y, .back edge (by simp [predecessor, registerNe]) live⟩
-  | copyThread _ _ _ =>
-    intro _ eq
-    cases eq
-  | copyRegister edge _ _ ih =>
-    rintro _ ⟨⟩
-    obtain ⟨y, live⟩ := ih rfl
-    exact ⟨y, .back edge rfl live⟩
+  | step edge scan _ ih =>
+    cases scan with
+    | differentRead | pending | sameSource =>
+      rintro _ ⟨⟩
+      exact ⟨_, .read edge⟩
+    | differentWrite | intermediate | copyThread => intro _ eq; cases eq
+    | readTransparent =>
+      intro b eq
+      obtain ⟨y, live⟩ := ih eq
+      exact ⟨y, .back edge rfl live⟩
+    | writeTransparent _ ne =>
+      rintro b rfl
+      obtain ⟨y, live⟩ := ih rfl
+      have registerNe : b ≠ _ := fun equal ↦ ne (congrArg Cursor.register equal)
+      exact ⟨y, .back edge (by simp [predecessor, registerNe]) live⟩
+    | copyRegister =>
+      rintro _ ⟨⟩
+      obtain ⟨y, live⟩ := ih rfl
+      exact ⟨y, .back edge rfl live⟩
 
-/-- A link follows an earlier read's register until it either reaches its
-source write or closes the violation at the final read's source. -/
-theorem Fact.link_register {M : Machine Q T X R} {q status a cursor x}
-    (fact : Fact M q status a cursor x) (isLink : status = .link) :
-    ∃ b, cursor = .register b := by
-  induction fact with
-  | seed _ => cases isLink
-  | differentRead _ _ _ ne _ _ => exact False.elim (ne isLink)
-  | differentWrite _ _ _ ne _ _ => exact False.elim (ne isLink)
-  | intermediate _ _ _ _ _ => cases isLink
-  | pending _ _ _ _ _ => cases isLink
-  | sameSource _ _ _ => cases isLink
-  | followLink _ _ _ _ => exact ⟨_, rfl⟩
-  | readTransparent _ _ ih => exact ih isLink
-  | writeTransparent _ _ _ _ ih => exact ih isLink
-  | copyThread _ _ ih =>
-    obtain ⟨_, impossible⟩ := ih isLink
-    cases impossible
-  | copyRegister _ _ _ _ => exact ⟨_, rfl⟩
-
-/-- Failure at a reachable write transition, as in the tool's reachability pruning. -/
+/-- Figure 11, rule 7. Only hidden tuples can flag a write. -/
 def Unsafe (M : Machine Q T X R) : Prop :=
   ∃ (pre : List (Input T X R Unit)), ∃ q s t x a,
     Path M M.initial pre q ∧ M.edge q (.write t x a) s ∧
-      (Fact M s .hidden a (.thread t) x ∨ Fact M s .hidden a (.register a) x ∨
-        Fact M s .link a (.register a) x)
+    (Fact M s .hidden a (.thread t) x ∨ Fact M s .hidden a (.register a) x)
+
+/-- With Section 2.1 reachability the prefix in Unsafe adds no restriction. -/
+theorem unsafe_iff_rule7 {M : Machine Q T X R} (wf : M.WellFormed) :
+    Unsafe M ↔ ∃ q s t x a, M.edge q (.write t x a) s ∧
+      (Fact M s .hidden a (.thread t) x ∨ Fact M s .hidden a (.register a) x) := by
+  constructor
+  · rintro ⟨_, q, s, t, x, a, _, edge, facts⟩
+    exact ⟨q, s, t, x, a, edge, facts⟩
+  · rintro ⟨q, s, t, x, a, edge, facts⟩
+    obtain ⟨pre, path⟩ := wf.2.2.2 _ _ _ edge
+    exact ⟨pre, q, s, t, x, a, path, edge, facts⟩
 
 /-- Any reported source write reaches a read of its own value on the same
 variable. The happens-before constraints on the intermediate write are separate. -/
@@ -185,7 +169,7 @@ theorem unsafe_target_read {M : Machine Q T X R} (flag : Unsafe M) :
       M.edge u (.read t' x src) v ∧ origin mid src = some dst := by
   obtain ⟨pre, q, s, t, x, dst, prefixPath, write, facts⟩ := flag
   have live : Live M s dst x :=
-    facts.elim Fact.targetLive (fun h ↦ h.elim Fact.targetLive Fact.targetLive)
+    facts.elim Fact.targetLive Fact.targetLive
   obtain ⟨mid, u, v, t', src, suffixPath, read, originates⟩ := live_iff.mp live
   exact ⟨pre, mid, q, s, u, v, t, t', x, dst, src, prefixPath, write,
     suffixPath, read, originates⟩
@@ -200,14 +184,22 @@ theorem reported_payload_at_target {A : Type} (mem : R → A) (value : A)
   rw [replay_origin_some _ ((origin_eq_of_operations operations src).trans h)]
   simp [update]
 
-/-- Successful preprocessing gives a valid graph for every tagged initialized run. -/
+/-- Section 3.2 requires that neither preprocessing pass flags Unsafe. -/
 def Preprocessed (M : Machine Q T X R) : Prop :=
+  ¬ GhostUnsafe M ∧ ¬ MismatchUnsafe M
+
+/-- Proposition 3.9, with the machine and data domain fixed as in Section 3.3. -/
+def Correct {A : Type} (M : Machine Q T X R) (zero : A) : Prop :=
+  M.WellFormed → Preprocessed M → (M.ModelsWRA zero ↔ ¬ Unsafe M)
+
+/-- Successful preprocessing gives a valid graph for every tagged initialized run. -/
+def ValidGraphs (M : Machine Q T X R) : Prop :=
   ∀ (A : Type) (zero : A) {q xs}, Path M M.initial xs q →
     ∃ rf, ReadsFrom (taggedEvents zero xs) rf
 
 /-- The target machine-level correctness statement for the revised Algorithm 2. -/
-def Correct (M : Machine Q T X R) : Prop :=
-  Preprocessed M → ((∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ Unsafe M)
+def CorrectAll (M : Machine Q T X R) : Prop :=
+  ValidGraphs M → ((∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ Unsafe M)
 
 /-- The concrete witness in Lemma 3.12, quantified over initialized tagged runs. -/
 def HasWitness (M : Machine Q T X R) : Prop :=
@@ -217,8 +209,8 @@ def HasWitness (M : Machine Q T X R) : Prop :=
 
 /-- The reduction in Proposition 3.9 from machine consistency to the
 soundness and completeness of the Unsafe derivations in Lemma 3.12. -/
-theorem correct_iff_unsafe_iff_witness (M : Machine Q T X R) (valid : Preprocessed M) :
-    Correct M ↔ (Unsafe M ↔ HasWitness M) := by
+theorem correct_iff_unsafe_iff_witness (M : Machine Q T X R) (valid : ValidGraphs M) :
+    CorrectAll M ↔ (Unsafe M ↔ HasWitness M) := by
   classical
   have spec : (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ HasWitness M := by
     rw [M.modelsAllWRA_iff_tagged]
@@ -252,76 +244,26 @@ theorem detects_alias_witness : Unsafe AliasCompleteness.machine := by
   have tail : Fact m 4 .visible 0 (.thread true) () :=
     .seed AliasCompleteness.Edge.final
   have viaMiddle : Fact m 3 .hidden 0 (.thread true) () :=
-    .intermediate AliasCompleteness.Edge.intermediate (by decide) (Or.inl rfl) tail
-  have throughRead : Fact m 2 .link 0 (.register 1) () :=
-    .followLink AliasCompleteness.Edge.bridge (by decide) viaMiddle
-  have throughCopy : Fact m 1 .link 0 (.register 0) () :=
-    .copyRegister AliasCompleteness.Edge.copy (Or.inl rfl) throughRead
-  exact ⟨[], 0, 1, false, (), 0, .nil _, AliasCompleteness.Edge.source,
-    Or.inr (Or.inr throughCopy)⟩
+    .step AliasCompleteness.Edge.intermediate (.intermediate (by decide) (Or.inl rfl)) tail
+  have throughRead : Fact m 2 .hidden 0 (.register 1) () :=
+    .step AliasCompleteness.Edge.bridge (.pending (by decide)) viaMiddle
+  have throughCopy : Fact m 1 .hidden 0 (.register 0) () :=
+    .step AliasCompleteness.Edge.copy .copyRegister throughRead
+  exact ⟨[], 0, 1, false, (), 0, .nil _, AliasCompleteness.Edge.source, Or.inr throughCopy⟩
 
-/-- The alias false positive stays excluded after the link rule is added. -/
+/-- Without an intervening write, Rule 5 and a merging copy stay visible. -/
 theorem rejects_alias_false_positive : ¬ Unsafe CopyAlias.machine := by
   have invariant {q phase a cursor x} (fact : Fact CopyAlias.machine q phase a cursor x) :
-      q ≠ 0 → phase = .visible ∨
-        (phase = .hidden ∧ ∃ b, cursor = .register b ∧ a ≠ b) := by
+      q ≠ 0 → phase = .visible := by
     induction fact with
-    | seed _ => exact fun _ ↦ Or.inl rfl
-    | differentRead edge different _ _ _ _ =>
-      cases different (Subsingleton.elim _ _)
-    | differentWrite edge different _ _ _ _ =>
-      cases different (Subsingleton.elim _ _)
-    | intermediate edge _ _ _ _ =>
-      cases edge
-      simp
-    | pending edge different _ _ _ =>
-      exact fun _ ↦ Or.inr ⟨rfl, _, rfl, different⟩
-    | sameSource edge _ ih =>
-      cases edge <;> simp at *
-      all_goals
-        intro _
-        obtain impossible | ⟨_, _, impossible, _⟩ := ih (by decide)
-        · cases impossible
-        · cases impossible
-    | followLink edge _ _ ih =>
-      cases edge <;> simp at *
-      all_goals
-        intro _
-        obtain impossible | ⟨_, _, impossible, _⟩ := ih (by decide)
-        · cases impossible
-        · cases impossible
-    | readTransparent edge _ ih =>
-      cases edge <;> exact fun _ ↦ ih (by decide)
-    | writeTransparent edge _ _ _ _ =>
-      cases edge
-      simp
-    | copyThread edge _ ih =>
-      cases edge
-      intro _
-      obtain phase | ⟨_, _, impossible, _⟩ := ih (by decide)
-      · exact Or.inl phase
-      · cases impossible
-    | copyRegister edge allowed _ ih =>
-      cases edge
-      intro _
-      obtain phase | ⟨phase, _, equal, distinct⟩ := ih (by decide)
-      · exact Or.inl phase
-      · cases equal
-        rcases allowed with impossible | impossible | distinct'
-        · cases phase.symm.trans impossible
-        · exact False.elim (distinct impossible)
-        · exact Or.inr ⟨phase, _, rfl, distinct'⟩
+    | seed _ => exact fun _ ↦ rfl
+    | step edge scan _ ih =>
+      intro nz
+      cases edge <;> first | contradiction | specialize ih (by decide)
+      all_goals cases scan <;> first | exact ih | contradiction
   rintro ⟨_, _, _, _, _, _, _, edge, fact⟩
   cases edge
-  rcases fact with fact | fact | fact
-  · obtain impossible | ⟨_, _, impossible, _⟩ := invariant fact (by decide)
-    · cases impossible
-    · cases impossible
-  · obtain impossible | ⟨_, _, eq, distinct⟩ := invariant fact (by decide)
-    · cases impossible
-    · cases eq
-      exact distinct rfl
-  · obtain impossible | ⟨impossible, _⟩ := invariant fact (by decide) <;> cases impossible
+  rcases fact with fact | fact <;> cases invariant fact (by decide)
 
 theorem printed_not_sound :
     Figure11.Unsafe ∧ Figure11.machine.ModelsWRA (0 : Nat) :=

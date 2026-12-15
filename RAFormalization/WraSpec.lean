@@ -14,7 +14,29 @@ def TraceWRA (es : List (Event T X A)) : Prop :=
 def Machine.ModelsWRA (M : Machine Q T X R) (zero : A) : Prop :=
   ∀ {q xs}, Path M M.initial xs q → TraceWRA (events (fun _ ↦ zero) xs)
 
-/-- The witness used in Proposition 3.7 after preprocessing. -/
+/-- Definition 5 for RA and SRA, using the same graph choices as WRA. -/
+def TraceRA (es : List (Event T X A)) : Prop :=
+  ∃ rf, ReadsFrom es rf ∧ (traceGraph es rf).RA
+
+def TraceSRA (es : List (Event T X A)) : Prop :=
+  ∃ rf, ReadsFrom es rf ∧ (traceGraph es rf).SRA
+
+def Machine.ModelsRA (M : Machine Q T X R) (zero : A) : Prop :=
+  ∀ {q xs}, Path M M.initial xs q → TraceRA (events (fun _ ↦ zero) xs)
+
+def Machine.ModelsSRA (M : Machine Q T X R) (zero : A) : Prop :=
+  ∀ {q xs}, Path M M.initial xs q → TraceSRA (events (fun _ ↦ zero) xs)
+
+/-- Proposition 3.7 as displayed. Both brackets denote single edges,
+unlike the hb paths in Definition 4. The last read ends the first bad prefix. -/
+def PrintedWitness (es : List (Event T X A)) (rf : Rel) : Prop :=
+  Differentiated es ∧
+  ∃ x w m r, w < m ∧ m < r ∧ r + 1 = es.length ∧
+    writeOn es x w ∧ writeOn es x m ∧ rf w r ∧
+    join (programOrder es) rf w m ∧ join (programOrder es) rf m r ∧
+    ∀ k, k ≤ r → ¬ (traceGraph es rf).BadPrefix (writeOn es) k
+
+/-- The forbidden pattern of Definition 4, using actual happens-before paths. -/
 def BadWitness (es : List (Event T X A)) (rf : Rel) : Prop :=
   ∃ x w m r, w < m ∧ m < r ∧ writeOn es x w ∧ writeOn es x m ∧
     (traceGraph es rf).hb w m ∧ (traceGraph es rf).hb m r ∧ rf w r

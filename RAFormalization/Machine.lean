@@ -23,6 +23,15 @@ inductive Path (M : Machine Q T X R) : Q → List (Input T X R A) → Q → Prop
   | cons {q s t op v tail} :
       M.edge q op s → Path M s tail t → Path M q ((op, v) :: tail) t
 
+/-- Definition 1 and the reachability assumption immediately following it.
+Q supplies state names (e.g. Nat in examples). The states of the automaton
+are its initial state and transition endpoints. -/
+def Machine.WellFormed (M : Machine Q T X R) : Prop :=
+  (∃ regs : List R, ∀ r, r ∈ regs) ∧
+  (∃ vars : List X, ∀ x, x ∈ vars) ∧
+  (∃ edges : List (Q × Op T X R × Q), ∀ q op s, M.edge q op s ↔ (q, op, s) ∈ edges) ∧
+  ∀ q op s, M.edge q op s → ∃ xs : List (Input T X R Unit), Path M M.initial xs q
+
 theorem Path.append {M : Machine Q T X R} {p q s : Q}
     {xs ys : List (Input T X R A)} (hxs : Path M p xs q) (hys : Path M q ys s) :
     Path M p (xs ++ ys) s := by
@@ -128,11 +137,27 @@ theorem predecessor_correct (mem : R → A) (step : Input T X R A) (a : R) :
   rcases step with ⟨op, v⟩
   cases op <;> simp [execute, update, predecessor] <;> split <;> simp_all
 
-/-- The backward propagation rules of Algorithm 1, up to registration of Unsafe. -/
+/-- Figures 9 and 10, rules 1 and 3–7. The variable is retained for
+Figure 10 and projected away for Figure 9. The captions require a ≠ b
+on copies. Rule 7 places no restriction on c. -/
+inductive PrintedLive (M : Machine Q T X R) : Q → R → X → Prop
+  | read : M.edge q (.read t x a) s → PrintedLive M q a x
+  | copySource : M.edge q (.copy a b) s → a ≠ b → PrintedLive M s b x → PrintedLive M q b x
+  | copyTarget : M.edge q (.copy a b) s → a ≠ b → PrintedLive M s a x → PrintedLive M q b x
+  | readTransparent : M.edge q (.read t y a) s → PrintedLive M s b x → PrintedLive M q b x
+  | writeTransparent : M.edge q (.write t y a) s → a ≠ b → PrintedLive M s b x → PrintedLive M q b x
+  | copy : M.edge q (.copy a b) s → a ≠ b → PrintedLive M s c x → PrintedLive M q c x
+
+/-- Exact register provenance. In Figures 9–10 this guards rule 7 at
+the destination and treats self-copies as identity steps. -/
 inductive Live (M : Machine Q T X R) : Q → R → X → Prop
   | read {q s t x a} : M.edge q (.read t x a) s → Live M q a x
   | back {q s op a b x} :
       M.edge q op s → predecessor op a = some b → Live M s a x → Live M q b x
+
+/-- Figure 9, rule 2. -/
+def GhostUnsafe (M : Machine Q T X R) : Prop :=
+  ∃ a x, Live M M.initial a x
 
 /-- Track precisely the origin of a register along a prefix. -/
 def origin (xs : List (Input T X R A)) (a : R) : Option R :=

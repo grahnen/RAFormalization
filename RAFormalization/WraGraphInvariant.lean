@@ -94,18 +94,12 @@ def Committed (cut : Nat) (cursor : Cursor T R) (x : X) (finalRead : Nat) : Prop
   ∃ middle, cut ≤ middle ∧ I.writeOn x middle ∧ I.Reaches cut cursor middle ∧
     I.graph.hb middle finalRead
 
-/-- Rule 5 can retain an earlier x read while its own source is unresolved. -/
-def Tentative (cut : Nat) (b : R) (x : X) (finalRead : Nat) : Prop :=
-  ∃ read, cut ≤ read ∧ I.readVar read = some x ∧ I.graph.rf (I.store cut b) read ∧
-    I.To read finalRead
-
+/-- A hidden fact always has an actual intermediate write. A read
+under Rule 5 moves the cursor but cannot supply this write. -/
 def Means (cut : Nat) (summary : Summary T R) (x : X) (finalRead : Nat) : Prop :=
   match summary.status with
   | .visible => I.Reaches cut summary.cursor finalRead
-  | .link => I.Committed cut summary.cursor x finalRead
-  | .hidden => I.Committed cut summary.cursor x finalRead ∨
-      ∃ b, summary.cursor = .register b ∧ summary.target ≠ b ∧
-        I.Tentative cut b x finalRead
+  | .hidden => I.Committed cut summary.cursor x finalRead
 
 omit [DecidableEq R] in
 theorem Committed.reaches_final {I : Interpretation T X R} {cut finalRead : Nat}
@@ -125,22 +119,7 @@ theorem Means.reaches_final {I : Interpretation T X R} {cut finalRead : Nat}
   | mk status target cursor =>
     cases status with
     | visible => exact sem
-    | link => exact Committed.reaches_final sem
-    | hidden =>
-      rcases sem with known | ⟨b, rfl, _, e, after, _, rf, rest⟩
-      · exact known.reaches_final
-      · exact ⟨e, ⟨after, rf⟩, rest⟩
-
-/-- A committed thread fact can add an earlier read as the first edge of
-the selected path, even when its source is known only through a copy. -/
-theorem committed_read_step {cut finalRead : Nat} {t : T} {x : X} {b : R}
-    (step : I.At cut (.read t x b))
-    (sem : I.Committed (cut + 1) (.thread t) x finalRead) :
-    I.Committed cut (.register b) x finalRead := by
-  obtain ⟨middle, later, write, reaches, last⟩ := sem
-  exact ⟨middle, by omega, write,
-    ⟨cut, ⟨Nat.le_refl _, step.2.2.1⟩, Or.inr (I.reaches_thread_step reaches step.1)⟩, last⟩
-
+    | hidden => exact Committed.reaches_final sem
 
 private theorem read_reaches {cut goal : Nat} {t : T} {y : X} {b : R}
     (step : I.At cut (.read t y b)) (path : I.Reaches (cut + 1) (.thread t) goal) :
@@ -164,46 +143,27 @@ private theorem committed_map {cut middleCut finalRead : Nat} {x : X}
   exact ⟨middle, Nat.le_trans bound later, write, rebase reaches, last⟩
 
 omit [DecidableEq R] in
-private theorem means_stays {cut finalRead : Nat} {summary : Summary T R} {x : X}
-    (sem : I.Means (cut + 1) summary x finalRead)
-    (store : ∀ b, summary.cursor = .register b → I.store (cut + 1) b = I.store cut b) :
-    I.Means cut summary x finalRead := by
-  rcases summary with ⟨status, target, cursor⟩
-  cases status with
-  | visible => exact I.reaches_stays sem store
-  | link => exact I.committed_map (Nat.le_succ cut) (fun h ↦ I.reaches_stays h store) sem
-  | hidden =>
-    rcases sem with known | ⟨b, eq, distinct, read, later, var, rf, path⟩
-    · exact Or.inl (I.committed_map (Nat.le_succ cut) (fun h ↦ I.reaches_stays h store) known)
-    · rw [store b eq] at rf
-      exact Or.inr ⟨b, eq, distinct, read, by omega, var, rf, path⟩
+private theorem means_map {cut finalRead : Nat} {after before : Summary T R} {x : X}
+    (sem : I.Means (cut + 1) after x finalRead)
+    (same : after.status = before.status)
+    (rebase : ∀ {g}, I.Reaches (cut + 1) after.cursor g → I.Reaches cut before.cursor g) :
+    I.Means cut before x finalRead := by
+  unfold Means at sem ⊢
+  rw [same] at sem
+  cases h : before.status <;> rw [h] at sem
+  · exact rebase sem
+  · exact I.committed_map (Nat.le_succ cut) rebase sem
 
-/-- Each backward rule preserves its graph meaning on an interpreted step.
-The pending and established cases differ precisely when a copy merges registers. -/
+/-- Only Rule 4 needs to establish a new intermediate write. All other
+steps transport the existing path, including through an aliasing copy. -/
 theorem scan_sound {cut finalRead : Nat} {op : Op T X R} {x : X} {after before}
     (scan : Scan op x after before) (step : I.At cut op)
     (sem : I.Means (cut + 1) after x finalRead) :
     I.Means cut before x finalRead := by
   cases scan with
-  | @differentRead x y a b status t diff ne phase =>
-    cases status with
-    | visible => exact I.read_reaches step sem
-    | hidden =>
-      rcases sem with known | ⟨_, impossible, _⟩
-      · exact Or.inl (I.committed_map (Nat.le_succ cut) (I.read_reaches step) known)
-      · cases impossible
-    | link => exact False.elim (phase rfl)
-  | @differentWrite x y a b status t diff ne phase =>
-    cases status with
-    | visible => exact I.write_reaches step sem
-    | hidden =>
-      rcases sem with known | ⟨reg, equal, _, read, _, readVar, rf, _⟩
-      · exact Or.inl (I.committed_map (Nat.le_succ cut) (I.write_reaches step) known)
-      · cases equal
-        have written : I.store (cut + 1) b = cut := by rw [step.2.2]; simp [update]
-        rw [written] at rf
-        exact False.elim (diff (Option.some.inj (readVar.symm.trans (I.readVariable step.2.1 rf))))
-    | link => exact False.elim (phase rfl)
+  | differentRead | pending | sameSource =>
+    exact I.means_map sem rfl (I.read_reaches step)
+  | differentWrite => exact I.means_map sem rfl (I.write_reaches step)
   | @intermediate a b cursor t status x ne how =>
     have path := Means.reaches_final sem
     have reaches : I.graph.hb cut finalRead := by
@@ -211,59 +171,21 @@ theorem scan_sound {cut finalRead : Nat} {op : Op T X R} {x : X} {after before}
       · exact I.reaches_thread_step path step.1
       · have written : I.store (cut + 1) b = cut := by rw [step.2.2]; simp [update]
         exact I.reaches_register_step path written
-    exact Or.inl ⟨cut, Nat.le_refl _, step.2.1, ⟨cut, ⟨Nat.le_refl _, step.1⟩, Or.inl rfl⟩,
-      reaches⟩
-  | pending ne _ =>
-    have path := Means.reaches_final sem
-    exact Or.inr ⟨_, rfl, ne, cut, Nat.le_refl _, step.2.1, step.2.2.1,
-      Or.inr (I.reaches_thread_step path step.1)⟩
-  | sameSource =>
-    rcases sem with known | ⟨_, impossible, _⟩
-    · exact Or.inl (I.committed_read_step step known)
-    · cases impossible
-  | followLink _ =>
-    rcases sem with known | ⟨_, impossible, _⟩
-    · exact I.committed_read_step step known
-    · cases impossible
+    exact ⟨cut, Nat.le_refl _, step.2.1, ⟨cut, ⟨Nat.le_refl _, step.1⟩, Or.inl rfl⟩, reaches⟩
   | readTransparent =>
-    exact I.means_stays sem (fun b _ ↦ congrFun step.2.2.2 b)
+    exact I.means_map sem rfl (fun h ↦ I.reaches_stays h (fun b _ ↦ congrFun step.2.2.2 b))
   | writeTransparent _ safe =>
-    apply I.means_stays sem
+    apply I.means_map sem rfl
+    intro g path
+    apply I.reaches_stays path
     intro reg equal
     have ne : reg ≠ _ := fun eq ↦ safe (equal.trans (congrArg Cursor.register eq))
     rw [step.2.2]
     simp [update, ne]
   | copyThread =>
-    rename_i dst src status a t
-    cases status with
-    | visible => exact I.reaches_stays sem (by intro b impossible; cases impossible)
-    | link =>
-      exact I.committed_map (Nat.le_succ cut)
-        (fun h ↦ I.reaches_stays h (by intro b impossible; cases impossible)) sem
-    | hidden =>
-      rcases sem with known | ⟨_, impossible, _⟩
-      · exact Or.inl (I.committed_map (Nat.le_succ cut)
-          (fun h ↦ I.reaches_stays h (by intro b impossible; cases impossible)) known)
-      · cases impossible
-  | copyRegister allowed =>
-    rename_i status a b dst src
-    cases status with
-    | visible => exact I.reaches_rewind_copy sem step
-    | link => exact I.committed_map (Nat.le_succ cut) (fun h ↦ I.reaches_rewind_copy h step) sem
-    | hidden =>
-      rcases sem with known | ⟨reg, equal, distinct, read, later, readVar, rf, path⟩
-      · exact Or.inl (I.committed_map (Nat.le_succ cut) (fun h ↦ I.reaches_rewind_copy h step) known)
-      · cases equal
-        rcases allowed with impossible | impossible | different
-        · cases impossible
-        · exact False.elim (distinct impossible)
-        · change I.store (cut + 1) = update (I.store cut) dst (I.store cut src) at step
-          have reg : I.store (cut + 1) b = I.store cut (copyRegister dst src b) := by
-            rw [step]
-            by_cases same : b = dst <;> simp [copyRegister, update, same]
-          rw [reg] at rf
-          exact Or.inr ⟨_, rfl, different, read, by omega, readVar, rf, path⟩
-
+    exact I.means_map sem rfl (fun h ↦ I.reaches_stays h (by intro b impossible; cases impossible))
+  | copyRegister =>
+    exact I.means_map sem rfl (fun h ↦ I.reaches_rewind_copy h step)
 
 /-- The indexed graph and store interpret a consecutive list of operations. -/
 def Realizes {A : Type} (I : Interpretation T X R) (cut : Nat) : List (Input T X R A) → Prop
@@ -315,35 +237,20 @@ theorem rejecting_scan_violates {Q : Type} {M : Machine Q T X R}
     {q ops finish x} {fact : Summary T R} {cut : Nat} {t : T} {a : R}
     (run : ScanRun M q ops finish x fact) (realized : I.Realizes (cut + 1) ops)
     (write : I.At cut (.write t x a)) (target : fact.target = a)
-    (reject : (fact.status = .hidden ∧
-      (fact.cursor = .thread t ∨ fact.cursor = .register a)) ∨
-      (fact.status = .link ∧ fact.cursor = .register a)) :
+    (reject : fact.status = .hidden ∧
+      (fact.cursor = .thread t ∨ fact.cursor = .register a)) :
     ¬ I.graph.WRA I.writeOn := by
   obtain ⟨fin, _, _, source, meaning⟩ := I.scanRun_sound run (cut + 1) realized
   have stored : I.store (cut + 1) a = cut := by rw [write.2.2]; simp [update]
   rw [target, stored] at source
-  have committed : I.Committed (cut + 1) fact.cursor x fin := by
-    rcases reject with ⟨hidden, whereTo⟩ | ⟨link, _⟩
-    · unfold Means at meaning
-      rw [hidden] at meaning
-      rcases meaning with established | ⟨reg, eq, ne, _⟩
-      · exact established
-      · rcases whereTo with isThread | isRegister
-        · rw [isThread] at eq
-          cases eq
-        · rw [isRegister] at eq
-          cases eq
-          exact False.elim (ne target)
-    · unfold Means at meaning
-      rw [link] at meaning
-      exact meaning
+  unfold Means at meaning
+  rw [reject.1] at meaning
+  have committed : I.Committed (cut + 1) fact.cursor x fin := meaning
   obtain ⟨middle, _, midWrite, via, last⟩ := committed
   have first : I.graph.hb cut middle := by
-    rcases reject with ⟨_, isThread | isRegister⟩ | ⟨_, isRegister⟩
+    rcases reject.2 with isThread | isRegister
     · rw [isThread] at via
       exact I.reaches_thread_step via write.1
-    · rw [isRegister] at via
-      exact I.reaches_register_step via stored
     · rw [isRegister] at via
       exact I.reaches_register_step via stored
   exact fun good ↦ good.2 ⟨x, cut, middle, fin, write.2.1, midWrite, first, last, source⟩
@@ -408,16 +315,13 @@ theorem sound_of_realizesTaggedRuns {Q : Type} {M : Machine Q T X R}
   obtain ⟨pre, q, s, t, x, a, prefixPath, write, fact⟩ := flag
   have scan : ∃ ops finish, ∃ (summary : Summary T R), ScanRun M s ops finish x summary ∧
       summary.target = a ∧
-      ((summary.status = .hidden ∧
-        (summary.cursor = .thread t ∨ summary.cursor = .register a)) ∨
-        (summary.status = .link ∧ summary.cursor = .register a)) := by
-    rcases fact with thread | register | link
+      (summary.status = .hidden ∧
+        (summary.cursor = .thread t ∨ summary.cursor = .register a)) := by
+    rcases fact with thread | register
     · obtain ⟨ops, finish, run⟩ := fact_iff_scanRun.mp thread
-      exact ⟨ops, finish, _, run, rfl, .inl ⟨rfl, .inl rfl⟩⟩
+      exact ⟨ops, finish, _, run, rfl, rfl, .inl rfl⟩
     · obtain ⟨ops, finish, run⟩ := fact_iff_scanRun.mp register
-      exact ⟨ops, finish, _, run, rfl, .inl ⟨rfl, .inr rfl⟩⟩
-    · obtain ⟨ops, finish, run⟩ := fact_iff_scanRun.mp link
-      exact ⟨ops, finish, _, run, rfl, .inr ⟨rfl, rfl⟩⟩
+      exact ⟨ops, finish, _, run, rfl, rfl, .inr rfl⟩
   obtain ⟨ops, finish, summary, run, target, reject⟩ := scan
   have path := prefixPath.append (.cons (v := ()) write run.path)
   obtain ⟨rf, valid, graphSafe⟩ := (M.modelsAllWRA_iff_tagged.mp safe) Unit () path

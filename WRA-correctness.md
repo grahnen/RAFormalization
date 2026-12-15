@@ -1,110 +1,92 @@
-# Correctness argument for the revised WRA rules
+# Correctness of the two-status WRA rules
 
-This argument concerns the WRA pass, before the checker adds rules for RA or SRA.
-It assumes the two preprocessing checks have succeeded, the initial state is
-specified, and the graph is restricted to reachable states. It uses fresh
-identifiers per write, so a read's source is precisely the write whose identifier
-is in the register at the read. Copies preserve identifiers. The original data
-values can be recovered by projecting the identifiers back to the values supplied
-by the run, keeping the same reads-from choices. A differentiated counterexample
-uses the identifiers as distinct values.
+[The main theorem](RAFormalization/WraPreprocessing.lean),
+`RA.Algorithm2.modelsWRA_iff_pipeline`, states that for any machine M,
+initial value zero and unbounded data domain,
 
-A violation has the form
-`w --hb--> m --hb--> r --rf^-1--> w`, where w and m write the variable read by r.
-The backward search follows a concrete suffix of a control path. A fact at a cut
-tracks a register whose value will be read at r and either a thread with a later
-event on the selected path or a register whose value will be read on that path.
-The endpoint of a fact stays fixed along each application of a rule. Branches
-are existential, since each rule used in the WRA pass requires one preceding fact.
+```lean
+M.ModelsWRA zero ↔ Preprocessed M ∧ ¬ ∃ n, ReportsIn M n
+```
+
+The left side quantifies over every initialized run. A run needs a
+reads-from choice satisfying Definition 4. Initial writes are excluded
+as sources. The right side checks ghost reads and mismatches, then
+tests whether any round of Algorithm 2 reports a violation.
+
+## The change to Figure 11
+
+[Scan](RAFormalization/Algorithm2.lean) is the single transfer relation used
+by the derivations and the saturation rounds. Given a read of x by θ from b,
+the first register a holds the value of the final read.
+
+| Rule | After the read | Before the read | Condition |
+| --- | --- | --- | --- |
+| 5 | `S(a,θ,x)` | `S(a,b,x)` | a ≠ b |
+| 6 | `hidden(a,θ,x)` | `hidden(a,a,x)` | a = b |
+
+Rule 5 preserves S. Rule 6 requires the same register. Only Rule 4 can
+change visible to hidden. Rules 8 and 8′ follow the figure's transparency
+prose. They preserve every unaffected tuple, including equal-register
+tuples. Rule 9 substitutes the source for the destination in both register
+positions and handles a self-copy as identity. No third status or test
+for merged registers is needed.
+
+A copy can make the two positions coincide. If the fact was visible,
+Rule 7 cannot consume it. If it was hidden, the scan already has an
+intermediate write and the equality connects the source to an earlier
+read on the path to that write.
 
 ## Soundness
 
-The thread forms have these meanings at the cut.
+[WraDerivation](RAFormalization/WraDerivation.lean) shows that a derived
+fact comes from a single control suffix. At every cut its first register
+supplies the target read r. A thread cursor identifies a later event on
+that thread. A register cursor identifies a later read from the current
+contents of that register.
 
-- A visible fact has a continuation from that thread to r. An event in the
-  thread immediately before the cut can join that continuation by program order.
-- An exposed fact has a continuation from that thread through a write m on x
-  to r. The tracked value for r survives the write m and has a different origin.
+[WraGraphInvariant](RAFormalization/WraGraphInvariant.lean) proves that
+the selected event reaches r, allowing equality. For a hidden fact it
+reaches a write m on x, possibly the selected event itself, and m strictly
+happens before r. Rule 4 establishes this stronger fact at a write.
+Rules 2, 5 and 6 prepend a read and preserve the fact's status. Rule 3
+follows a reads-from edge to its write. Copies and transparency preserve
+the tracked values.
 
-A register in the thread position represents a reads-from edge waiting for its
-source. There are four relevant cases.
-
-| Fact | Meaning of the outstanding read |
-| --- | --- |
-| Visible, register position | A read on a different variable is on the continuation to r. |
-| Exposed, different registers | A read on a different variable leads to the established m, or a read on x leads to r and its source still has to be identified as a distinct m. |
-| Exposed, equal registers | An earlier read of the final source leads to an established m. |
-| `wra_link` | An earlier read on x leads to an established m. The register in the second position may or may not hold the final source. |
-
-Rule 1 establishes the visible continuation. Rule 2 replaces a thread
-continuation by a read that can reach it via program order. Rule 3 discharges
-that obligation at the write supplying the read. The variable of that write
-matches the earlier read by preprocessing, so Rule 3 can discharge only the
-different-variable obligations. Rule 4 uses a write to x on a visible thread
-continuation as m. In the register case it identifies the source of an
-outstanding x read. If an intermediate write was already established, the
-source write either gives a new intermediate write or reaches the established one.
-The write is to a register different from the tracked final register, whose
-source is already present before the write. Fresh write identifiers make the
-two sources distinct. Rule 5 introduces the search for an intermediate write
-via an earlier x read. With an exposed thread continuation, the additional
-`wra_link` rule also records the option of retaining the existing intermediate
-write. Rule 6 directly records the case in which the earlier x read already
-uses the final source register.
-
-Transparency carries the facts across reads and across writes that overwrite
-neither tracked register. The copy rule changes each register to its pre-copy
-location. If this first makes two register positions coincide, an outstanding
-search for a distinct intermediate write through that register cannot succeed.
-A different-variable read cannot alias the final source on a well-formed path.
-An equal-register exposed fact established by Rule 6 and a `wra_link` fact
-already have an intermediate write, so the copy keeps them. The latter can
-become equal at the copy, which supplies the connection from the final source
-to the earlier read. Lean checks the store substitution and this distinction
-in `RevisedWra.lean`.
-
-At a failure transition the source write supplies the final read. The exposed
-thread case joins the path to the intermediate write by program order. The
-equal-register exposed and `wra_link` cases join it by reads-from to the earlier
-read. Distinct-register obligations cannot report failure. Each case yields the
-forbidden pattern. Reachability lets us prepend an initial path to the reported
-transition.
+Rule 7 supplies w, the source of r. Its thread alternative uses program
+order to enter the selected path. Its register alternative uses reads-from
+to the selected earlier read. Either gives `w →hb m →hb r` and `w →rf r`.
+[WraReplayGraph](RAFormalization/WraReplayGraph.lean) transfers the
+argument from transition positions to observable event indices.
 
 ## Completeness
 
-Take a forbidden pattern in a differentiated run. Expand its two
-happens-before segments into program-order and reads-from steps, and take
-as m the last write on x strictly between w and r on this path. Scan backward
-along the run, tracing both register origins through copies.
+Choose the last write m on x in the interior of a violating path.
+The last edge into r must be program order because the unique reads-from
+edge starts at w. Seed the scan at r. Between r and m, follow program
+order by keeping the thread, and follow reads-from by tracking the
+read's register back to its writer. If m supplies a read on this path,
+Rule 5 keeps the visible fact until the scan actually crosses m.
+Rule 4 then establishes hidden in either cursor case.
 
-Between r and m, Rule 1 seeds the final read. Follow each program-order step
-by keeping the downstream thread, and each reads-from step by recording the
-downstream read's register and discharging it at its actual source. Every
-reads-from step in this suffix whose source is strictly after m has a source
-on a variable different from x, by the choice of m. Thus Rules 2 and 3 can
-follow it. Its register and the final register cannot alias while these two
-values are both being tracked, since their sources write different variables.
-At m, Rule 4 identifies the x write. If the path leaves m by reads-from,
-Rule 5 first marks the downstream x read and Rule 4 resolves it at m.
-This pending obligation cannot alias the final value, since m differs from w.
+Before m, a read on x uses Rule 5 for distinct registers or Rule 6 for
+the same register. Both preserve hidden. [WraScanCompleteness](RAFormalization/WraScanCompleteness.lean)
+traces both registers through intervening operations, including copies
+that merge them. At w, the register carrying its fresh value is the
+write destination. Rule 7 now fires. [WraTimeline](RAFormalization/WraTimeline.lean)
+and [WraConcreteTimeline](RAFormalization/WraConcreteTimeline.lean) prove
+this for actual initialized runs.
 
-Between m and w, continue backward with the intermediate write established.
-A different-variable reads-from step again uses Rules 2 and 3. A same-variable
-step uses `wra_link`, or Rule 6 if its downstream read already uses the final
-register. If its source lies strictly after w, Rule 4 resolves the register
-obligation at that source and restores the thread form. If the source is w,
-the registers necessarily trace back to the same destination at w. The link
-survives this identification and the equal-register failure rule applies.
-If the path starts from w with program order instead, the thread form
-triggers failure at w. In all cases, writes skipped by the search do not
-overwrite a register whose value must survive to a selected read, so
-transparency applies. Finitely many control states and tuple arguments make
-these individual derivations reachable in fixed-point saturation.
+## Assumptions and scope
 
-Lean now checks the two directions for the revised single-tuple rules on
-initialized machines. `Algorithm2.modelsWRA_iff_no_report` requires successful
-preprocessing, expressed as the existence of a valid reads-from graph for each
-tagged run. `Algorithm2.modelsWRA_iff_no_saturated_report` also proves that a
-finite enumeration of the tuple space admits a saturated round at which the
-same verdict can be read. The Rust implementation and the runtime bound are
-outside these theorems.
+- [WraPreprocessing](RAFormalization/WraPreprocessing.lean) proves that
+  the guarded preprocessing passes succeed exactly when every tagged run
+  has a valid reads-from graph. It also proves that any one unbounded
+  domain suffices by encoding the finitely many values used in a run.
+- The guarded passes use [Live](RAFormalization/Machine.lean), which follows
+  the source on overwritten destinations and treats self-copies as
+  identities. `correct_after_printed` separately proves the Algorithm 2
+  verdict given successful literal Figures 9–10 and no self-copies.
+  These printed passes can reject safe machines. See [the counterexamples](PAPER-ERRORS.md).
+- [WraSaturation](RAFormalization/WraSaturation.lean) connects derivations
+  to rounds and proves stabilization when the tuple space has a finite
+  enumeration. Implementation correspondence and the runtime bound are open.
