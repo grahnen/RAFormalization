@@ -86,4 +86,37 @@ rules themselves can reject safe machines.
 [WraSaturation](RAFormalization/WraSaturation.lean) also proves a single
 saturated round suffices on a finitely enumerated tuple space.
 The correspondence with the Rust implementation, the runtime bound,
-the PSPACE results and the remaining appendix lemmas are open.
+and the remaining appendix lemmas are open.
+
+## PSPACE lower-bound construction
+
+The Lean construction mechanizes the paper's initialization, shifting and
+output phases for a singleton family of DFAs. With Figure 6's displayed
+coherence update, both the accepting and rejecting instances satisfy RA.
+The reachability test uses the graph before the read, so the new read has no
+incoming edge in that graph. [DFA instances](RAFormalization/PSPACE/DFAReduction.lean)
+· [Coherence proof](RAFormalization/PSPACE/PrintedCoherence.lean)
+
+With the coherence update described in Section 2.3.2, the accepting instance
+instead has a checked cycle. The output reads the first write, forcing the
+second write before the first in coherence and closing the program-order cycle.
+The paper's hardness proof therefore targets RA violation for nonempty
+intersection.
+
+The initialization phase prevents that equivalence under the no-initial-read
+convention, even with the primed update. The even- and odd-length DFAs have
+disjoint languages. The odd DFA's simulated first round can choose its
+untouched odd-state register, copy the initial value into its final register,
+and then read it. All five writes in the witness have distinct nonzero values,
+so no reads-from relation exists. [Lean counterexample](RAFormalization/PSPACE/InitialRead.lean)
+
+The repaired machine writes to the nil register first and silently copies its
+value into the DFA registers. It then installs the two initialization tokens
+per thread before shifting. The proof uses the primed coherence update and
+normalizes arbitrary accepting sets with a fresh termination symbol.
+
+For every nonempty family of DFAs, `dfarm_violates_RA_iff` proves that the
+machine has an RA violation over natural-number payloads exactly when the DFAs
+share a word. `dfarm_models_RA_iff` states the equivalent consistency result
+for an empty intersection. `dfarm_wellFormed` verifies that an enumerated finite
+alphabet gives a well-formed machine. [Repaired reduction](RAFormalization/PSPACE/Repaired/Machine.lean)

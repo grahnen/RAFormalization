@@ -58,6 +58,29 @@ convention used in Section 3 there is no eligible source write. Figure 9
 also flags the initial state immediately. Qualify the claim by the
 initial-read policy or change the examples.
 
+## PSPACE lower-bound construction
+
+The initialization phase in `ra_sra.tex` writes only the initial and
+final registers of each DFA and the distinguished nil register. A first
+shifting round can copy from an untouched register into a final register.
+This yields a run without a reads-from graph under the no-initial-read
+convention, independently of the coherence update.
+
+Take unary DFAs for even and odd lengths, with a termination symbol
+and a unique final state in each. In the first round, choose the
+termination symbol and guess the odd state of the odd DFA. Its register
+still contains the initial value, which is copied to the final register
+and read in the output phase. With distinct nonzero inputs for every
+write, no write can supply that read. The DFA languages are disjoint, so
+this run refutes the implication from RA violation to DFA intersection
+non-emptiness. [Lean counterexample](RAFormalization/PSPACE/InitialRead.lean)
+
+The repaired construction supplies the nil write's value to every DFA
+register before installing the two tokens for each thread. With the primed
+coherence update, Lean proves that the repaired machine violates RA over
+natural-number payloads exactly when the nonempty family of DFAs shares a word.
+[Repaired reduction](RAFormalization/PSPACE/Repaired/Machine.lean)
+
 ## Preprocessing
 
 ### Proposition 3.2, condition 2 excludes a direct write followed by a read
