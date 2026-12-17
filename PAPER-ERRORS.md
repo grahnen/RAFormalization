@@ -75,6 +75,12 @@ write, no write can supply that read. The DFA languages are disjoint, so
 this run refutes the implication from RA violation to DFA intersection
 non-emptiness. [Lean counterexample](RAFormalization/PSPACE/InitialRead.lean)
 
+The repaired construction supplies the nil write's value to every DFA
+register before installing the two tokens for each thread. With the primed
+coherence update, Lean proves that the repaired machine violates RA over
+natural-number payloads exactly when the nonempty family of DFAs shares a word.
+[Repaired reduction](RAFormalization/PSPACE/Repaired/Machine.lean)
+
 ## Preprocessing
 
 ### Proposition 3.2, condition 2 excludes a direct write followed by a read

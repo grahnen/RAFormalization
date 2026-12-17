@@ -19,3 +19,4 @@ import RAFormalization.WraSaturation
 import RAFormalization.WraPreprocessing
 import RAFormalization.PSPACE.DFAReduction
 import RAFormalization.PSPACE.InitialRead
+import RAFormalization.PSPACE.Repaired.Machine

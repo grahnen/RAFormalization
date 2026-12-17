@@ -109,3 +109,14 @@ disjoint languages. The odd DFA's simulated first round can choose its
 untouched odd-state register, copy the initial value into its final register,
 and then read it. All five writes in the witness have distinct nonzero values,
 so no reads-from relation exists. [Lean counterexample](RAFormalization/PSPACE/InitialRead.lean)
+
+The repaired machine writes to the nil register first and silently copies its
+value into the DFA registers. It then installs the two initialization tokens
+per thread before shifting. The proof uses the primed coherence update and
+normalizes arbitrary accepting sets with a fresh termination symbol.
+
+For every nonempty family of DFAs, `dfarm_violates_RA_iff` proves that the
+machine has an RA violation over natural-number payloads exactly when the DFAs
+share a word. `dfarm_models_RA_iff` states the equivalent consistency result
+for an empty intersection. `dfarm_wellFormed` verifies that an enumerated finite
+alphabet gives a well-formed machine. [Repaired reduction](RAFormalization/PSPACE/Repaired/Machine.lean)
