@@ -1,5 +1,4 @@
 import RAFormalization.PSPACE.DFAReduction
-import RAFormalization.RevisedWra
 
 namespace RA.PSPACE.Repaired
 

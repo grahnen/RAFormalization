@@ -20,6 +20,12 @@ theorem Reach.mono {r s : Rel} (h : ∀ a b, r a b → s a b) (p : Reach r a b) 
   | edge e => exact .edge (h _ _ e)
   | tail _ e ih => exact .tail ih (h _ _ e)
 
+theorem Reach.trans {rel : Rel} (ab : Reach rel a b) (bc : Reach rel b c) :
+    Reach rel a c := by
+  induction bc with
+  | edge e => exact .tail ab e
+  | tail _ edge ih => exact .tail (ih ab) edge
+
 def Forward (r : Rel) : Prop := ∀ a b, r a b → a < b
 
 theorem Reach.forward {r : Rel} (h : Forward r) (p : Reach r a b) : a < b := by
@@ -47,42 +53,40 @@ structure Graph (Var : Type) where
 
 def Graph.hb (g : Graph X) : Rel := Reach (join g.po g.rf)
 
+/-- The WRA condition in Definition 4. -/
 def Graph.WRA (g : Graph X) (writeOn : X → Nat → Prop) : Prop :=
-  Acyclic (join g.po g.rf) ∧
-    ¬ ∃ x a b c, writeOn x a ∧ writeOn x b ∧ g.hb a b ∧ g.hb b c ∧ g.rf a c
+  ¬ ∃ x w m r, writeOn x w ∧ writeOn x m ∧ g.hb w m ∧ g.hb m r ∧ g.rf w r
 
+/-- Release-acquire checks the coherence constraints of each variable. -/
 def Graph.RA (g : Graph X) : Prop :=
-  Acyclic (join g.po g.rf) ∧ ∀ x, Acyclic (join (join g.po g.rf) (g.co x))
+  ∀ x, Acyclic (join (join g.po g.rf) (g.co x))
 
+/-- Strong release-acquire checks the union of all coherence constraints. -/
 def Graph.SRA (g : Graph X) : Prop :=
-  Acyclic (join g.po g.rf) ∧
-    Acyclic (join (join g.po g.rf) (fun a b ↦ ∃ x, g.co x a b))
+  Acyclic (join (join g.po g.rf) (fun a b ↦ ∃ x, g.co x a b))
 
 theorem Graph.SRA.toRA {g : Graph X} (h : g.SRA) : g.RA := by
-  refine ⟨h.1, fun x a p ↦ h.2 a (p.mono ?_)⟩
-  intro a b e
-  exact e.elim Or.inl (fun co ↦ Or.inr ⟨x, co⟩)
+  intro x a path
+  apply h a
+  exact path.mono fun _ _ e ↦ e.elim Or.inl (fun co ↦ Or.inr ⟨x, co⟩)
 
-/-- Figure 6 as displayed. When read c is added, the unprimed po and rf
-are the relations on the prefix strictly before c. The new rf edge a → c
-selects the source but is not in that prefix. See PAPER-ERRORS.md. -/
+/-- Figure 6. The reachability test uses the prefix including the read. -/
 def Graph.required (g : Graph X) (writeOn : X → Nat → Prop) (x : X) : Rel :=
   fun b a ↦ writeOn x b ∧ writeOn x a ∧ b ≠ a ∧
-    ∃ c, b < c ∧ a < c ∧ g.rf a c ∧ Reach (restrict c (join g.po g.rf)) b c
+    ∃ c, b < c ∧ a < c ∧ g.rf a c ∧ Reach (restrict (c + 1) (join g.po g.rf)) b c
 
-/-- The additional constraint described in Section 2.3.2 uses the updated
-relations. The unprimed test in the displayed rule cannot imply WRA. -/
-def Graph.updatedRequired (g : Graph X) (writeOn : X → Nat → Prop) (x : X) : Rel :=
-  fun b a ↦ writeOn x b ∧ writeOn x a ∧ b ≠ a ∧ ∃ c, g.hb b c ∧ g.rf a c
-
-theorem Graph.RA.toWRA {g : Graph X} {writeOn : X → Nat → Prop}
-    (h : g.RA) (required : ∀ x a b, g.updatedRequired writeOn x a b → g.co x a b) :
-    g.WRA writeOn := by
-  refine ⟨h.1, ?_⟩
-  rintro ⟨x, a, b, c, wa, wb, ab, bc, ac⟩
-  have ne : b ≠ a := fun eq ↦ h.1 a (eq ▸ ab)
-  have back := required x b a ⟨wb, wa, ne, c, bc, ac⟩
-  exact h.2 x a (.tail (ab.mono fun _ _ e ↦ Or.inl e) (Or.inr back))
+/-- On a forward graph, every path to a read is already in the prefix
+ending at that read. -/
+theorem Graph.required_iff {g : Graph X} {writeOn : X → Nat → Prop}
+    (forward : Forward (join g.po g.rf)) :
+    g.required writeOn x b a ↔
+      writeOn x b ∧ writeOn x a ∧ b ≠ a ∧ ∃ r, g.hb b r ∧ g.rf a r := by
+  constructor
+  · rintro ⟨wb, wa, different, r, _, _, source, before⟩
+    exact ⟨wb, wa, different, r, before.mono (fun _ _ e ↦ e.1), source⟩
+  · rintro ⟨wb, wa, different, r, path, source⟩
+    exact ⟨wb, wa, different, r, path.forward forward, forward _ _ (.inr source),
+      source, path.restrict_target forward (Nat.lt_succ_self r)⟩
 
 /-- Reads witnessing a WRA violation in the prefix of length n. -/
 def Graph.BadPrefix (g : Graph X) (writeOn : X → Nat → Prop) (n : Nat) : Prop :=

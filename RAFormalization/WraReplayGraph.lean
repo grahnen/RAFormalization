@@ -408,11 +408,8 @@ theorem interpretationOf_reflectsWRA
     induction path with
     | edge edge => exact .edge (step edge)
     | tail _ edge ih => exact .tail ih (step edge)
-  constructor
-  · intro i loop
-    exact safe.1 _ (reach loop)
-  · rintro ⟨x, source, middle, read, sw, mw, first, last, rv⟩
-    exact safe.2 ⟨x, _, _, _, write' sw, write' mw, reach first, reach last, rf' rv⟩
+  rintro ⟨x, source, middle, read, sw, mw, first, last, rv⟩
+  exact safe ⟨x, _, _, _, write' sw, write' mw, reach first, reach last, rf' rv⟩
 
 /-- A well-formed tagged replay always realizes the interpretation used in
 the soundness invariant. -/
@@ -432,7 +429,7 @@ theorem realizesTaggedRuns {Q : Type} (M : Machine Q T X R) : RealizesTaggedRuns
   · rw [← erase]
     exact ⟨interpretationOf_projects ps sorted store rf valid'⟩
 
-/-- Soundness of the revised rule system for all initialized register machines. -/
+/-- Soundness of the Figure 11 rules for all initialized register machines. -/
 theorem sound {Q : Type} (M : Machine Q T X R) :
     (∀ (A : Type) (zero : A), M.ModelsWRA zero) → ¬ Unsafe M :=
   fun safe flag ↦ sound_of_realizesTaggedRuns (realizesTaggedRuns M) flag safe

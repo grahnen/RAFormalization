@@ -1,74 +1,37 @@
-import RAFormalization.WraSaturation
+import RAFormalization.WraSpec
+import RAFormalization.WraOrigins
 
-/-! From the two backward preprocessing checks to the verdict on one
-unbounded data domain. The graph proof itself is independent of these checks. -/
+/-! Register origins and existence of execution graphs in Section 3.2. -/
 
 namespace RA
 
-variable {Q T X R A B : Type} [DecidableEq R]
+variable {Q T X R A : Type} [DecidableEq R]
 
-/-- The fresh values needed by Lemma 2.3 exist outside any finite list. -/
-def Unbounded (A : Type) : Prop := ∀ xs : List A, ∃ a, a ∉ xs
+/-- Every initialized run admits a source for each read. -/
+def MatchingOrigins (M : Machine Q T X R) : Prop :=
+  ¬ ReadsInitialOrigin M ∧ ¬ MismatchUnsafe M
 
-private theorem encode_values (fresh : Unbounded A) (zero : A) (z : B) (values : List B) :
-    ∃ (enc : B → A) (dec : A → B), enc z = zero ∧ dec zero = z ∧
-      ∀ b ∈ values, dec (enc b) = b := by
-  classical
-  induction values with
-  | nil => exact ⟨fun _ ↦ zero, fun _ ↦ z, rfl, rfl, by simp⟩
-  | cons b values ih =>
-    obtain ⟨enc, dec, init, back, inv⟩ := ih
-    by_cases old : b = z ∨ b ∈ values
-    · refine ⟨enc, dec, init, back, ?_⟩
-      intro c hc
-      rcases List.mem_cons.mp hc with rfl | later
-      · rcases old with rfl | mem
-        · rw [init, back]
-        · exact inv _ mem
-      · exact inv _ later
-    obtain ⟨a, unused⟩ := fresh (zero :: values.map enc)
-    have nz : z ≠ b := fun eq ↦ old (.inl eq.symm)
-    have na : zero ≠ a := fun eq ↦ unused (eq ▸ List.mem_cons_self)
-    refine ⟨fun c ↦ if c = b then a else enc c, fun v ↦ if v = a then b else dec v,
-      by simp [nz, init], by simp [na, back], ?_⟩
-    intro c hc
-    rcases List.mem_cons.mp hc with rfl | later
-    · simp
-    · have ne : c ≠ b := fun eq ↦ old (.inr (eq ▸ later))
-      have seen : enc c ≠ a := fun eq ↦ unused
-        (List.mem_cons_of_mem _ (List.mem_map.mpr ⟨c, later, eq⟩))
-      simp [ne, seen, inv c later]
+/-- Every tagged initialized run admits a reads-from relation. -/
+def ValidGraphs (M : Machine Q T X R) : Prop :=
+  ∀ (A : Type) (zero : A) {q xs}, Path M M.initial xs q →
+    ∃ rf, ReadsFrom (taggedEvents zero xs) rf
 
-theorem TraceWRA.map {es : List (Event T X A)} (safe : TraceWRA es) (f : A → B) :
-    TraceWRA (es.map (Event.map f)) := by
-  obtain ⟨rf, valid, good⟩ := safe
-  exact ⟨rf, valid.map f, by rw [traceGraph_map, writeOn_map]; exact good⟩
+/-- Control reachability by an initialized prefix. -/
+def Reachable (M : Machine Q T X R) (q : Q) : Prop :=
+  ∃ ops : List (Input T X R Unit), Path M M.initial ops q
 
-/-- Encode only the finitely many payloads in a given run and decode its
-consistent graph. The initial value is preserved in both directions. -/
-theorem Machine.modelsWRA_iff_all (M : Machine Q T X R) (zero : A) (fresh : Unbounded A) :
-    M.ModelsWRA zero ↔ ∀ (B : Type) (z : B), M.ModelsWRA z := by
-  refine ⟨?_, fun all ↦ all A zero⟩
-  intro safe B z q xs path
-  obtain ⟨enc, dec, _, back, inv⟩ := encode_values fresh zero z (xs.map Prod.snd)
-  have h := (safe (path.mapValues enc)).map dec
-  have restore : (xs.map fun s ↦ (s.1, enc s.2)).map (fun s ↦ (s.1, dec s.2)) = xs := by
-    rw [List.map_map]
-    apply Eq.trans _ (List.map_id xs)
-    apply List.map_congr_left
-    intro s member
-    simp [inv s.2 (List.mem_map_of_mem member)]
-  rw [← events_map, restore, back] at h
-  exact h
-
-namespace Algorithm2
+omit [DecidableEq R] in
+theorem Reachable.step {M : Machine Q T X R} {q s op}
+    (reachable : Reachable M q) (edge : M.edge q op s) : Reachable M s := by
+  obtain ⟨pre, path⟩ := reachable
+  exact ⟨pre ++ [(op, ())], path.append (.cons edge (.nil _))⟩
 
 /-- A read can select any earlier matching write. -/
-private def Supported (es : List (Event T X A)) : Prop :=
+def Supported (es : List (Event T X A)) : Prop :=
   ∀ (j : Nat) r, es[j]? = some r → r.kind = .read →
     ∃ i, i < j ∧ ∃ w ∈ es[i]?, w.kind = .write ∧ w.var = r.var ∧ w.value = r.value
 
-private theorem Supported.snoc {es : List (Event T X A)} (good : Supported es)
+theorem Supported.snoc {es : List (Event T X A)} (good : Supported es)
     (e : Event T X A)
     (source : e.kind = .read → ∃ w ∈ es, w.kind = .write ∧ w.var = e.var ∧ w.value = e.value) :
     Supported (es ++ [e]) := by
@@ -88,7 +51,7 @@ private theorem Supported.snoc {es : List (Event T X A)} (good : Supported es)
   obtain ⟨hi, _⟩ := List.getElem?_eq_some_iff.mp atWrite
   exact ⟨i, hi, w, by rw [List.getElem?_append_left hi]; exact atWrite, rest⟩
 
-private theorem Supported.graph {es : List (Event T X A)} (good : Supported es) :
+theorem Supported.graph {es : List (Event T X A)} (good : Supported es) :
     ∃ rf, ReadsFrom es rf := by
   let source (i j : Nat) := i < j ∧ ∃ w ∈ es[i]?, ∃ r ∈ es[j]?,
     w.kind = .write ∧ r.kind = .read ∧ w.var = r.var ∧ w.value = r.value
@@ -107,7 +70,7 @@ private theorem Supported.graph {es : List (Event T X A)} (good : Supported es) 
 private def Supplied (M : Machine Q T X R) (q : Q) (mem : R → A) (es : List (Event T X A)) :=
   ∀ a x, Live M q a x → ∃ w ∈ es, w.kind = .write ∧ w.var = x ∧ w.value = mem a
 
-private theorem supported_path {M : Machine Q T X R} (ok : Preprocessed M)
+private theorem supported_path {M : Machine Q T X R} (ok : MatchingOrigins M)
     {q s : Q} {xs : List (Input T X R A)} (path : Path M q xs s)
     (reach : Reachable M q) (mem : R → A) (es : List (Event T X A))
     (good : Supported es) (given : Supplied M q mem es) :
@@ -147,30 +110,18 @@ private theorem supported_path {M : Machine Q T X R} (ok : Preprocessed M)
       · obtain ⟨w, hw, wk, var, val⟩ := given b y (.back edge (by simp [predecessor, eq]) live)
         exact ⟨w, List.mem_append_left _ hw, wk, var, by simp [update, eq, val]⟩
 
-theorem Preprocessed.validGraphs {M : Machine Q T X R} (ok : Preprocessed M) :
+theorem MatchingOrigins.validGraphs {M : Machine Q T X R} (ok : MatchingOrigins M) :
     ValidGraphs M := by
   intro A zero q xs path
   have h := supported_path ok (path.tag 1) ⟨[], .nil _⟩ (fun _ ↦ (0, zero)) []
     (by simp [Supported]) (fun a x live ↦ False.elim (ok.1 ⟨a, x, live⟩))
   exact Supported.graph (by simpa [taggedEvents] using h)
 
-/-- Proposition 3.9 for a fixed unbounded data domain, with the actual
-preprocessing verdict and no assumed existence of reads-from graphs. -/
-theorem correct_on {M : Machine Q T X R} (zero : A) (fresh : Unbounded A) :
-    Correct M zero := by
-  intro _ ok
-  exact (M.modelsWRA_iff_all zero fresh).trans (modelsWRA_iff_no_unsafe M ok.validGraphs)
-
-theorem modelsWRA_iff_no_report_on {M : Machine Q T X R} (zero : A)
-    (fresh : Unbounded A) (ok : Preprocessed M) :
-    M.ModelsWRA zero ↔ ¬ ∃ n, ReportsIn M n :=
-  (M.modelsWRA_iff_all zero fresh).trans (modelsWRA_iff_no_report M ok.validGraphs)
-
-/-- A ghost would read tag zero, but every matching write has a positive tag. -/
-theorem ValidGraphs.noGhost {M : Machine Q T X R} (good : ValidGraphs M) :
-    ¬ GhostUnsafe M := by
+/-- An initial origin gives tag zero, but every matching write has a positive tag. -/
+theorem ValidGraphs.noInitialOrigin {M : Machine Q T X R} (good : ValidGraphs M) :
+    ¬ ReadsInitialOrigin M := by
   intro bad
-  obtain ⟨xs, q, s, t, x, a, path, read, unwritten⟩ := (ghost_unsafe_iff M).mp bad
+  obtain ⟨xs, q, s, t, x, a, path, read, unwritten⟩ := (initialOrigin_iff M).mp bad
   obtain ⟨b, originEq⟩ := Option.isSome_iff_exists.mp unwritten
   let mem : R → Nat × Unit := fun _ ↦ (0, ())
   let ops := xs ++ [(.read t x a, ())]
@@ -197,78 +148,86 @@ theorem ValidGraphs.noGhost {M : Machine Q T X R} (good : ValidGraphs M) :
   rw [value] at lower
   exact Nat.not_lt_zero 0 lower
 
-theorem validGraphs_iff_preprocessed {M : Machine Q T X R} :
-    ValidGraphs M ↔ Preprocessed M :=
-  ⟨fun h ↦ ⟨h.noGhost, h.noMismatch⟩, Preprocessed.validGraphs⟩
+theorem ValidGraphs.noMismatch {M : Machine Q T X R} (good : ValidGraphs M) :
+    ¬ MismatchUnsafe M := by
+  intro bad
+  obtain ⟨pre, mid, q, s, u, v, t, t', y, x, dst, src, first, write, between,
+    read, different, source⟩ := (mismatch_unsafe_iff M).mp bad
+  let ops := pre ++ [(.write t y dst, ())] ++ mid ++ [(.read t' x src, ())]
+  have path : Path M M.initial ops v :=
+    ((first.append (.cons write (.nil s))).append between).append (.cons read (.nil v))
+  obtain ⟨rf, valid⟩ := good Unit () path
+  let id := 1 + pre.length
+  let writeEvent : Event T X (Nat × Unit) := ⟨.write, t, y, (id, ())⟩
+  let readEvent : Event T X (Nat × Unit) := ⟨.read, t', x, (id, ())⟩
+  have unfoldOps : ops = pre ++ (.write t y dst, ()) :: (mid ++ [(.read t' x src, ())]) := by
+    simp [ops, List.append_assoc]
+  have opsTags : (tag (id + 1) mid).map Prod.fst = mid.map Prod.fst := by
+    have erased := congrArg (List.map Prod.fst) (tag_forget (id + 1) mid)
+    simpa [List.map_map, Function.comp_def] using erased
+  have value (mem : R → Nat × Unit) :
+      replay (update mem dst (id, ())) (tag (id + 1) mid) src = (id, ()) :=
+    replay_written_value_of_origin mem (id, ()) opsTags source
+  have graphEvents :
+      ∃ p m, taggedEvents () ops = p ++ writeEvent :: (m ++ [readEvent]) := by
+    unfold taggedEvents
+    rw [unfoldOps, tag_append]
+    change ∃ p m, events (fun _ ↦ (0, ()))
+      (tag 1 pre ++ (.write t y dst, id, ()) ::
+        tag (id + 1) (mid ++ [(.read t' x src, ())])) = p ++ writeEvent :: (m ++ [readEvent])
+    rw [events_append]
+    simp only [events, execute, tag_append]
+    rw [events_append]
+    simp only [tag, events, value]
+    exact ⟨_, _, rfl⟩
+  obtain ⟨p, m, listEq⟩ := graphEvents
+  have writeAt : (taggedEvents () ops)[p.length]? = some writeEvent := by
+    rw [listEq, List.getElem?_append_right (Nat.le_refl _)]
+    simp
+  have readAt : (taggedEvents () ops)[p.length + 1 + m.length]? = some readEvent := by
+    rw [listEq, List.getElem?_append_right (by omega)]
+    have index : p.length + 1 + m.length - p.length = m.length + 1 := by omega
+    rw [index]
+    simp
+  have edge : rf p.length (p.length + 1 + m.length) :=
+    (tagged_rf_iff _ ops 1 valid writeAt readAt rfl rfl).mpr rfl
+  obtain ⟨_, actualWrite, hw, actualRead, hr, _, _, sameVar, _⟩ := valid.1 _ _ edge
+  have ew := Option.some.inj (writeAt.symm.trans (Option.mem_def.mp hw))
+  have er := Option.some.inj (readAt.symm.trans (Option.mem_def.mp hr))
+  rw [← ew, ← er] at sameVar
+  exact different sameVar
 
-/-- End-to-end correctness with both preprocessing checks and all saturation
-rounds. No assumption on graph validity or on prior passes is needed. -/
-theorem modelsWRA_iff_pipeline (M : Machine Q T X R) (zero : A) (fresh : Unbounded A) :
-    M.ModelsWRA zero ↔ Preprocessed M ∧ ¬ ∃ n, ReportsIn M n := by
+theorem validGraphs_iff_matchingOrigins {M : Machine Q T X R} :
+    ValidGraphs M ↔ MatchingOrigins M :=
+  ⟨fun h ↦ ⟨h.noInitialOrigin, h.noMismatch⟩, MatchingOrigins.validGraphs⟩
+
+/-- Existence of an ordered WRA witness in a tagged initialized run. -/
+def HasWraWitness (M : Machine Q T X R) : Prop :=
+  ∃ (B : Type) (z : B) (q : Q) (xs : List (Input T X R B)) (rf : Rel),
+    Path M M.initial xs q ∧ ReadsFrom (taggedEvents z xs) rf ∧
+      BadWitness (taggedEvents z xs) rf
+
+/-- The semantic decomposition used in Section 3: initialized runs have
+reads-from graphs, and their tagged graphs have no forbidden witness. -/
+theorem Machine.modelsWRA_iff_run_conditions (M : Machine Q T X R)
+    (zero : A) (fresh : Unbounded A) :
+    M.ModelsWRA zero ↔ MatchingOrigins M ∧ ¬ HasWraWitness M := by
+  rw [M.modelsWRA_iff_all zero fresh, M.modelsAllWRA_iff_tagged]
   constructor
   · intro safe
-    have all := (M.modelsWRA_iff_all zero fresh).mp safe
     have valid : ValidGraphs M := by
       intro B z q xs path
-      obtain ⟨rf, graph, _⟩ := M.modelsAllWRA_iff_tagged.mp all B z path
-      exact ⟨rf, graph⟩
-    exact ⟨validGraphs_iff_preprocessed.mp valid, (modelsWRA_iff_no_report M valid).mp all⟩
-  · rintro ⟨ok, noReport⟩
-    exact (modelsWRA_iff_no_report_on zero fresh ok).mpr noReport
+      obtain ⟨rf, readsFrom, _⟩ := safe B z path
+      exact ⟨rf, readsFrom⟩
+    refine ⟨validGraphs_iff_matchingOrigins.mp valid, ?_⟩
+    rintro ⟨B, z, q, xs, rf, path, readsFrom, witness⟩
+    have excludesWitness := (M.noTaggedWitness_iff z (valid B z)).mp (safe B z)
+    exact excludesWitness ⟨q, xs, rf, path, readsFrom, witness⟩
+  · rintro ⟨origin, noWitness⟩ B z
+    have valid : ∀ {q xs}, Path M M.initial xs q → ∃ rf, ReadsFrom (taggedEvents z xs) rf :=
+      origin.validGraphs B z
+    apply (M.noTaggedWitness_iff z valid).mpr
+    rintro ⟨q, xs, rf, path, readsFrom, witness⟩
+    exact noWitness ⟨B, z, q, xs, rf, path, readsFrom, witness⟩
 
-/-- Regression for the spurious Rule 6(b) path in the printed system. -/
-theorem rejects_rule6_false_positive : ¬ Unsafe Figure11.machine :=
-  sound _ (fun _ zero _ _ path ↦ Figure11.machine_wra zero path)
-
-/-- The two tests exactly as printed, including unrestricted copy
-transparency. They can reject additional safe machines. -/
-def PrintedPreprocessed (M : Machine Q T X R) : Prop :=
-  (¬ ∃ a x, PrintedLive M M.initial a x) ∧
-  ¬ ∃ q s t y a x, M.edge q (.write t y a) s ∧ y ≠ x ∧ PrintedLive M s a x
-
-/-- The captions exclude self-copies. On machines without those silent
-steps, every genuine live register is marked by the printed rules. -/
-theorem printed_of_live {M : Machine Q T X R}
-    (distinct : ∀ q s a, ¬ M.edge q (.copy a a) s) {q a x}
-    (live : Live M q a x) : PrintedLive M q a x := by
-  induction live with
-  | read edge => exact .read edge
-  | @back q s op a b x edge pred _ ih =>
-    cases op with
-    | read =>
-      cases Option.some.inj pred
-      exact .readTransparent edge ih
-    | write t y dst =>
-      by_cases eq : a = dst
-      · simp [predecessor, eq] at pred
-      have same : a = b := by simpa [predecessor, eq] using pred
-      subst b
-      exact .writeTransparent edge (Ne.symm eq) ih
-    | copy dst src =>
-      have ne : dst ≠ src := by
-        rintro rfl
-        exact distinct _ _ _ edge
-      by_cases eq : a = dst
-      · subst a
-        have same : src = b := by simpa [predecessor] using pred
-        subst b
-        exact .copyTarget edge ne ih
-      · have same : a = b := by simpa [predecessor, eq] using pred
-        subst b
-        exact .copy edge ne ih
-
-/-- Proposition 3.9 also holds after passing the literal Figures 9–10
-on machines without identity copies. This does not assert that those
-preprocessing rules are themselves sound. -/
-theorem correct_after_printed {M : Machine Q T X R} (zero : A) (fresh : Unbounded A)
-    (distinct : ∀ q s a, ¬ M.edge q (.copy a a) s) (ok : PrintedPreprocessed M) :
-    M.ModelsWRA zero ↔ ¬ ∃ n, ReportsIn M n := by
-  apply modelsWRA_iff_no_report_on zero fresh
-  constructor
-  · rintro ⟨a, x, live⟩
-    exact ok.1 ⟨a, x, printed_of_live distinct live⟩
-  · rintro ⟨_, q, s, t, y, a, x, _, edge, ne, live⟩
-    exact ok.2 ⟨q, s, t, y, a, x, edge, ne, printed_of_live distinct live⟩
-
-end Algorithm2
 end RA

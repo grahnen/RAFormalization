@@ -71,6 +71,33 @@ def ReadsFrom (es : List (Event T X A)) (rf : Rel) : Prop :=
       w.kind = .write ∧ r.kind = .read ∧ w.var = r.var ∧ w.value = r.value) ∧
   ∀ j r, es[j]? = some r → r.kind = .read → ∃ i, rf i j ∧ ∀ k, rf k j → k = i
 
+/-- A matching write supplies the read in any valid reads-from relation
+on a differentiated trace. -/
+theorem ReadsFrom.edge_of_match {es : List (Event T X A)} {rf : Rel}
+    (valid : ReadsFrom es rf) (distinct : Differentiated es)
+    {i j : Nat} {w r : Event T X A}
+    (hw : es[i]? = some w) (hr : es[j]? = some r)
+    (wk : w.kind = .write) (rk : r.kind = .read)
+    (var : w.var = r.var) (value : w.value = r.value) : rf i j := by
+  obtain ⟨k, edge, _⟩ := valid.2 j r hr rk
+  obtain ⟨_, source, sourceAt, read, readAt, sourceKind, _, sourceVar, sourceValue⟩ :=
+    valid.1 k j edge
+  have sameRead := Option.some.inj ((Option.mem_def.mp readAt).symm.trans hr)
+  subst read
+  have sameWrite := distinct i k w source hw (Option.mem_def.mp sourceAt)
+    wk sourceKind (var.trans sourceVar.symm) (value.trans sourceValue.symm)
+  exact sameWrite.symm ▸ edge
+
+theorem ReadsFrom.unique {es : List (Event T X A)} {rf rf' : Rel}
+    (h : ReadsFrom es rf) (h' : ReadsFrom es rf') (distinct : Differentiated es) :
+    rf = rf' := by
+  have incl {u v : Rel} (hu : ReadsFrom es u) (hv : ReadsFrom es v)
+      {i j} (edge : u i j) : v i j := by
+    obtain ⟨_, _, hw, _, hr, wk, rk, var, val⟩ := hu.1 _ _ edge
+    exact hv.edge_of_match distinct hw hr wk rk var val
+  funext i j
+  exact propext ⟨incl h h', incl h' h⟩
+
 theorem ReadsFrom.map {es : List (Event T X A)} {rf : Rel}
     (h : ReadsFrom es rf) (f : A → B) : ReadsFrom (es.map (Event.map f)) rf := by
   constructor
@@ -127,13 +154,7 @@ theorem firstWraViolation {es : List (Event T X A)} {rf : Rel} (h : ReadsFrom es
   have fwd := traceGraph_forward h
   apply Graph.firstBadRead fwd
   apply (Graph.badPrefix_iff fwd).mpr
-  have witness : ∃ x a b c, writeOn es x a ∧ writeOn es x b ∧
-      (traceGraph es rf).hb a b ∧ (traceGraph es rf).hb b c ∧ rf a c := by
-    by_cases h : ∃ x a b c, writeOn es x a ∧ writeOn es x b ∧
-        (traceGraph es rf).hb a b ∧ (traceGraph es rf).hb b c ∧ rf a c
-    · exact h
-    · exact False.elim (bad ⟨fwd.acyclic, h⟩)
-  obtain ⟨x, a, b, c, wa, wb, ab, bc, ac⟩ := witness
+  obtain ⟨x, a, b, c, wa, wb, ab, bc, ac⟩ := Classical.byContradiction bad
   obtain ⟨_, _, _, r, hr, _⟩ := h.1 a c ac
   obtain ⟨bound, _⟩ := List.getElem?_eq_some_iff.mp (Option.mem_def.mp hr)
   exact ⟨x, a, b, c, bound, wa, wb, ab, bc, ac⟩
@@ -240,19 +261,9 @@ theorem tagged_writes_unique (mem : R → Nat × A) (xs : List (Input T X R A)) 
 theorem tagged_rf_unique (mem : R → Nat × A) (xs : List (Input T X R A)) (n : Nat)
     {rf rf' : Rel} (h : ReadsFrom (events mem (tag n xs)) rf)
     (h' : ReadsFrom (events mem (tag n xs)) rf') : rf = rf' := by
-  have unique (s t : Rel) (hs : ReadsFrom (events mem (tag n xs)) s)
-      (ht : ReadsFrom (events mem (tag n xs)) t) (i j : Nat) (edge : s i j) : t i j := by
-    obtain ⟨_, w, hw, r, hr, wk, rk, _, wv⟩ := hs.1 i j edge
-    obtain ⟨k, src, _⟩ := ht.2 j r (Option.mem_def.mp hr) rk
-    obtain ⟨_, w', hw', r', hr', wk', _, _, wv'⟩ := ht.1 k j src
-    have eqRead : r = r' := Option.some.inj ((Option.mem_def.mp hr).symm.trans
-      (Option.mem_def.mp hr'))
-    subst r'
-    have eq := tagged_writes_unique mem xs n (Option.mem_def.mp hw) (Option.mem_def.mp hw')
-      wk wk' (congrArg Prod.fst (wv.trans wv'.symm))
-    exact eq ▸ src
-  funext i j
-  exact propext ⟨unique rf rf' h h' i j, unique rf' rf h' h i j⟩
+  apply h.unique h'
+  intro i j e e' hi hj wk wk' _ eq
+  exact tagged_writes_unique mem xs n hi hj wk wk' (congrArg Prod.fst eq)
 
 /-- In a well-formed tagged graph, the value observed by a read identifies its write. -/
 theorem tagged_rf_iff (mem : R → Nat × A) (xs : List (Input T X R A)) (n : Nat)

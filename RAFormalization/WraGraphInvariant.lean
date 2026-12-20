@@ -231,6 +231,28 @@ theorem scanRun_sound {Q : Type} {M : Machine Q T X R} {q ops finish x fact}
     rw [I.scan_store scan step] at source
     exact ⟨fin, by omega, read, source, I.scan_sound scan step sem⟩
 
+/-- The visible case of the invariant carries a path to the target read. -/
+theorem scanRun_visible {Q : Type} {M : Machine Q T X R} {q ops finish x tuple}
+    (run : ScanRun M q ops finish x tuple) (cut : Nat)
+    (realized : I.Realizes cut ops) (visible : tuple.status = .visible) :
+    ∃ r, cut ≤ r ∧ I.readVar r = some x ∧
+      I.graph.rf (I.store cut tuple.target) r ∧ I.Reaches cut tuple.cursor r := by
+  obtain ⟨r, order, read, source, route⟩ := I.scanRun_sound run cut realized
+  unfold Means at route
+  rw [visible] at route
+  exact ⟨r, order, read, source, route⟩
+
+/-- The hidden case also identifies the intermediate write. -/
+theorem scanRun_hidden {Q : Type} {M : Machine Q T X R} {q ops finish x tuple}
+    (run : ScanRun M q ops finish x tuple) (cut : Nat)
+    (realized : I.Realizes cut ops) (hidden : tuple.status = .hidden) :
+    ∃ r, cut ≤ r ∧ I.readVar r = some x ∧
+      I.graph.rf (I.store cut tuple.target) r ∧ I.Committed cut tuple.cursor x r := by
+  obtain ⟨r, order, read, source, route⟩ := I.scanRun_sound run cut realized
+  unfold Means at route
+  rw [hidden] at route
+  exact ⟨r, order, read, source, route⟩
+
 /-- Soundness of a complete backward scan on an interpreted run suffix,
 including the write at which Algorithm 2 signals failure. -/
 theorem rejecting_scan_violates {Q : Type} {M : Machine Q T X R}
@@ -253,7 +275,7 @@ theorem rejecting_scan_violates {Q : Type} {M : Machine Q T X R}
       exact I.reaches_thread_step via write.1
     · rw [isRegister] at via
       exact I.reaches_register_step via stored
-  exact fun good ↦ good.2 ⟨x, cut, middle, fin, write.2.1, midWrite, first, last, source⟩
+  exact fun good ↦ good ⟨x, cut, middle, fin, write.2.1, midWrite, first, last, source⟩
 
 
 theorem realizes_append {cut : Nat} {prefixOps suffixOps : List (Input T X R Unit)} :
@@ -290,12 +312,9 @@ omit [DecidableEq R] in
 theorem Projects.wra {I : Interpretation T X R} {es : List (Event T X A)} {rf : Rel}
     (map : I.Projects es rf) (safe : (traceGraph es rf).WRA (RA.writeOn es)) :
     I.graph.WRA I.writeOn := by
-  constructor
-  · intro i loop
-    exact safe.1 _ (map.hb loop)
-  · rintro ⟨x, w, m, r, hw, hm, first, last, source⟩
-    exact safe.2 ⟨x, _, _, _, map.write hw, map.write hm,
-      map.hb first, map.hb last, map.readsFrom source⟩
+  rintro ⟨x, w, m, r, hw, hm, first, last, source⟩
+  exact safe ⟨x, _, _, _, map.write hw, map.write hm,
+    map.hb first, map.hb last, map.readsFrom source⟩
 
 end Interpretation
 /-- Bridge from a tagged execution graph to its interpretation at transition

@@ -4,7 +4,7 @@ import RAFormalization.WraConcreteTimeline
 
 namespace RA.Algorithm2
 
-variable {Q T X R : Type} [DecidableEq R]
+variable {Q T X R A : Type} [DecidableEq R]
 
 structure Key (Q T X R : Type) where
   state : Q
@@ -34,7 +34,7 @@ theorem round_mono {M : Machine Q T X R} {key : Key Q T X R} {n m : Nat}
   | refl => exact found
   | step _ ih => exact Or.inl ih
 
-private theorem round_holds {M : Machine Q T X R} {key : Key Q T X R} {n : Nat}
+theorem round_holds {M : Machine Q T X R} {key : Key Q T X R} {n : Nat}
     (found : Round M n key) : key.Holds M := by
   induction n generalizing key with
   | zero =>
@@ -73,7 +73,7 @@ theorem eventually_iff_holds {M : Machine Q T X R} {key : Key Q T X R} :
 /-- If the machine's tuple space has a finite enumeration, saturation
 reaches a round containing every derivable tuple. -/
 theorem finite_saturation (M : Machine Q T X R) (keys : List (Key Q T X R))
-    (covers : ∀ key, key ∈ keys) :
+    (covers : ∀ key, key.Holds M → key ∈ keys) :
     ∃ n, ∀ key, Round M n key ↔ key.Holds M := by
   classical
   have collect (keys : List (Key Q T X R)) :
@@ -95,53 +95,63 @@ theorem finite_saturation (M : Machine Q T X R) (keys : List (Key Q T X R))
         · exact False.elim (seen holds)
         · exact lower _ later holds
   obtain ⟨n, all⟩ := collect keys
-  exact ⟨n, fun key ↦ ⟨round_holds, all key (covers key)⟩⟩
+  exact ⟨n, fun key ↦ ⟨round_holds, fun h ↦ all key (covers key h) h⟩⟩
 
-/-- An Unsafe report using tuples discovered in round n. -/
-def ReportsIn (M : Machine Q T X R) (n : Nat) : Prop :=
-  ∃ (pre : List (Input T X R Unit)), ∃ q s t x a,
-    Path M M.initial pre q ∧ M.edge q (.write t x a) s ∧
+/-- A Rule 7 report using tuples that have been derived by round n. -/
+def ReportsIn (M : Machine Q T X R) (n : Nat) (q : Q) : Prop :=
+  ∃ s t x a, M.edge q (.write t x a) s ∧
     (Round M n ⟨s, x, ⟨.hidden, a, .thread t⟩⟩ ∨
       Round M n ⟨s, x, ⟨.hidden, a, .register a⟩⟩)
 
-theorem reports_iff_unsafe (M : Machine Q T X R) :
-    (∃ n, ReportsIn M n) ↔ Unsafe M := by
+theorem eventually_reports_iff {M : Machine Q T X R} {q : Q} :
+    (∃ n, ReportsIn M n q) ↔ FailureAt M q := by
   constructor
-  · rintro ⟨n, pre, q, s, t, x, a, path, write, report⟩
-    refine ⟨pre, q, s, t, x, a, path, write, ?_⟩
-    rcases report with thread | reg
-    · exact .inl (round_holds thread)
-    · exact .inr (round_holds reg)
-  · rintro ⟨pre, q, s, t, x, a, path, write, fact⟩
-    rcases fact with thread | reg
+  · rintro ⟨n, s, t, x, a, write, thread | reg⟩
+    · exact ⟨s, t, x, a, write, .inl (round_holds thread)⟩
+    · exact ⟨s, t, x, a, write, .inr (round_holds reg)⟩
+  · rintro ⟨s, t, x, a, write, thread | reg⟩
     · obtain ⟨n, found⟩ := (eventually_iff_holds (key := ⟨s, x, ⟨.hidden, a, .thread t⟩⟩)).mpr thread
-      exact ⟨n, pre, q, s, t, x, a, path, write, .inl found⟩
+      exact ⟨n, s, t, x, a, write, .inl found⟩
     · obtain ⟨n, found⟩ := (eventually_iff_holds (key := ⟨s, x, ⟨.hidden, a, .register a⟩⟩)).mpr reg
-      exact ⟨n, pre, q, s, t, x, a, path, write, .inr found⟩
+      exact ⟨n, s, t, x, a, write, .inr found⟩
 
-/-- The end-to-end verdict of revised Algorithm 2 after preprocessing:
-every initialized run satisfies WRA exactly when no saturation round
-reports Unsafe. -/
-theorem modelsWRA_iff_no_report (M : Machine Q T X R) (valid : ValidGraphs M) :
-    (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ ∃ n, ReportsIn M n :=
-  (modelsWRA_iff_no_unsafe M valid).trans (not_congr (reports_iff_unsafe M).symm)
-
-/-- On a finite tuple space the verified verdict can be read at a single
-saturated round. -/
-theorem modelsWRA_iff_no_saturated_report (M : Machine Q T X R)
-    (valid : ValidGraphs M) (keys : List (Key Q T X R)) (covers : ∀ key, key ∈ keys) :
-    ∃ n, (∀ key, Round M n key ↔ key.Holds M) ∧
-      ((∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ ReportsIn M n) := by
+theorem finite_reports (M : Machine Q T X R) (keys : List (Key Q T X R))
+    (covers : ∀ key, key.Holds M → key ∈ keys) :
+    ∃ n, ∀ q, ReportsIn M n q ↔ FailureAt M q := by
   obtain ⟨n, fixed⟩ := finite_saturation M keys covers
-  have report : ReportsIn M n ↔ Unsafe M := by
+  refine ⟨n, fun q ↦ ?_⟩
+  constructor
+  · exact fun report ↦ eventually_reports_iff.mp ⟨n, report⟩
+  · rintro ⟨s, t, x, a, write, thread | reg⟩
+    · exact ⟨s, t, x, a, write, .inl ((fixed ⟨s, x, ⟨.hidden, a, .thread t⟩⟩).mpr thread)⟩
+    · exact ⟨s, t, x, a, write, .inr ((fixed ⟨s, x, ⟨.hidden, a, .register a⟩⟩).mpr reg)⟩
+
+/-- Section 3.5. After the graph-existence checks, the machine satisfies
+WRA exactly when the hidden-read module reports no state. -/
+theorem modelsWRA_iff_no_report (M : Machine Q T X R) (zero : A)
+    (fresh : Unbounded A) (wf : M.WellFormed) (valid : ValidGraphs M) :
+    M.ModelsWRA zero ↔ ¬ ∃ n q, ReportsIn M n q := by
+  have rule7 : (∃ n q, ReportsIn M n q) ↔ Unsafe M := by
+    rw [unsafe_iff_rule7 wf]
     constructor
-    · intro flag
-      exact (reports_iff_unsafe M).mp ⟨n, flag⟩
-    · rintro ⟨pre, q, s, t, x, a, path, write, thread | reg⟩
-      · exact ⟨pre, q, s, t, x, a, path, write,
-          .inl ((fixed ⟨s, x, ⟨.hidden, a, .thread t⟩⟩).mpr thread)⟩
-      · exact ⟨pre, q, s, t, x, a, path, write,
-          .inr ((fixed ⟨s, x, ⟨.hidden, a, .register a⟩⟩).mpr reg)⟩
-  exact ⟨n, fixed, (modelsWRA_iff_no_unsafe M valid).trans (not_congr report.symm)⟩
+    · rintro ⟨n, q, report⟩
+      exact ⟨q, eventually_reports_iff.mp ⟨n, report⟩⟩
+    · rintro ⟨q, flag⟩
+      obtain ⟨n, report⟩ := eventually_reports_iff.mpr (show FailureAt M q from flag)
+      exact ⟨n, q, report⟩
+  exact (M.modelsWRA_iff_all zero fresh).trans
+    ((modelsWRA_iff_no_unsafe M valid).trans (not_congr rule7.symm))
+
+/-- The three run conditions of Section 3.2, with the hidden-read
+condition computed by the fixed point of Algorithm 2. -/
+theorem modelsWRA_iff_run_checks (M : Machine Q T X R) (zero : A)
+    (fresh : Unbounded A) (wf : M.WellFormed) :
+    M.ModelsWRA zero ↔ MatchingOrigins M ∧ ¬ ∃ n q, ReportsIn M n q := by
+  constructor
+  · intro safe
+    have origins := ((M.modelsWRA_iff_run_conditions zero fresh).mp safe).1
+    exact ⟨origins, (modelsWRA_iff_no_report M zero fresh wf origins.validGraphs).mp safe⟩
+  · rintro ⟨origins, quiet⟩
+    exact (modelsWRA_iff_no_report M zero fresh wf origins.validGraphs).mpr quiet
 
 end RA.Algorithm2

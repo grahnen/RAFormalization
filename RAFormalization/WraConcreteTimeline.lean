@@ -222,6 +222,7 @@ theorem concrete_timeline {M : Machine Q T X R} {q : Q} (zero : A)
     exact realizes_from I (observation ps) (fun _ ↦ rfl) (fun _ ↦ rfl)
       (fun h k ↦ ⟨_, h, k, rfl⟩) (interpretationOf_read 1 mem ops store rf valid')
       1 mem ops (fun h ↦ (observation_iff ps sorted).mpr h) (fun _ _ ↦ rfl)
+  -- Move between observable indices and the positions that include silent steps.
   have fromPosition {i : Nat} (h : HasPosition ps i) :
       ∃ e, observation ps i = some e := by
     obtain ⟨j, e, lookup⟩ := h
@@ -273,6 +274,7 @@ theorem concrete_timeline {M : Machine Q T X R} {q : Q} (zero : A)
     rw [← eq, show i = 1 + (i - 1) by omega]
     exact realizes.at_index lookup
   · intro i j positive order
+    -- Take exactly the operations between the two cuts.
     let gap := (ops.drop (i - 1)).take (j - i)
     refine ⟨gap.map (fun step ↦ (step.1, ())), ?_, ?_⟩
     · have segment := interval (i - 1) (j - 1) (by omega)
@@ -371,19 +373,19 @@ theorem concrete_timeline {M : Machine Q T X R} {q : Q} (zero : A)
     rw [← erase]
     exact interpretationOf_reflectsWRA ps sorted store rf valid' safe
 
-/-- Completeness: every violating tagged run is detected by the revised rules. -/
-theorem unsafe_of_witness (M : Machine Q T X R) (witness : HasWitness M) : Unsafe M := by
+/-- Completeness: every violating tagged run is detected by the Figure 11 rules. -/
+theorem unsafe_of_witness (M : Machine Q T X R) (witness : HasWraWitness M) : Unsafe M := by
   obtain ⟨A, zero, q, ops, rf, path, valid, bad⟩ := witness
   obtain ⟨I, ⟨timeline⟩, reflects⟩ := concrete_timeline zero path valid
   apply timeline.complete
   intro safe
   obtain ⟨x, source, middle, read, _, _, sw, mw, first, last, rv⟩ := bad
-  exact (reflects safe).2 ⟨x, source, middle, read, sw, mw, first, last, rv⟩
+  exact reflects safe ⟨x, source, middle, read, sw, mw, first, last, rv⟩
 
-/-- Proposition 3.9 for the revised single-tuple WRA saturation rules.
-Successful preprocessing supplies a well-formed graph for each tagged run. -/
-theorem correct (M : Machine Q T X R) : CorrectAll M := by
-  intro valid
+/-- The hidden-read analysis is correct on machines whose tagged runs
+have reads-from graphs. -/
+theorem modelsWRA_iff_no_unsafe (M : Machine Q T X R) (valid : ValidGraphs M) :
+    (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ Unsafe M := by
   constructor
   · exact sound M
   · intro noFlag
@@ -392,10 +394,5 @@ theorem correct (M : Machine Q T X R) : CorrectAll M := by
     apply (M.noTaggedWitness_iff zero (valid A zero)).mpr
     rintro ⟨q, ops, rf, path, wellFormed, bad⟩
     exact noFlag (unsafe_of_witness M ⟨A, zero, q, ops, rf, path, wellFormed, bad⟩)
-
-/-- Expanded statement of the verified equivalence, with both endpoints named. -/
-theorem modelsWRA_iff_no_unsafe (M : Machine Q T X R) (valid : ValidGraphs M) :
-    (∀ (A : Type) (zero : A), M.ModelsWRA zero) ↔ ¬ Unsafe M :=
-  correct M valid
 
 end RA.Algorithm2

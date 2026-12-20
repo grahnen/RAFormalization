@@ -1,4 +1,5 @@
 import RAFormalization.WraCompletenessRoute
+import RAFormalization.WraPreprocessing
 
 /-! The replay interface used when compiling graph paths to backward scans. -/
 
@@ -360,11 +361,11 @@ private theorem ready_rejects {w : Nat} {x : X}
     subst status
     exact Or.inr run.fact
 
-/-- Completeness of the revised rule system on every correctly indexed
+/-- Completeness of the Figure 11 rules on every correctly indexed
 concrete timeline. A canonical violating path compiles to an Unsafe derivation. -/
 theorem complete (L : Timeline M I) (bad : ¬ I.graph.WRA I.writeOn) : Unsafe M := by
   obtain ⟨x, w, m, r, wx, mw, first, last, source⟩ :=
-    Graph.wraWitness_lastWrite L.forward bad
+    Graph.wraWitness_lastWrite bad
   obtain ⟨_, _, write⟩ := L.write wx
   have positive := L.positive write
   have older := first.forward L.forward

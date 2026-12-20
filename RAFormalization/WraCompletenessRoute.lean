@@ -1,4 +1,5 @@
 import RAFormalization.WraScanCompleteness
+import RAFormalization.WraWitnessPath
 
 /-! Normal forms for the two graph segments traversed by the complete scan. -/
 

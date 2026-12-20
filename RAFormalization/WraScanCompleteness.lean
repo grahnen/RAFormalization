@@ -135,21 +135,4 @@ theorem ScanRun.prepend_hidden_read {M : Machine Q T X R} {q s f t x target src}
     ScanRun M q ((.read t x src, ()) :: suffixOps) f x ⟨.hidden, target, .register src⟩ :=
   .step read (Scan.read_register_iff.mpr ⟨rfl, rfl, .inr rfl⟩) run
 
-/-- If the first happens-before hop is an earlier read of the source value,
-the revised rules follow that hop through any intervening copies. This is
-the general case behind the alias-completeness example. -/
-theorem unsafe_of_alias_link {M : Machine Q T X R} {q s p u f}
-    {sourceThread readThread : T} {x : X} {a target src : R}
-    {pre gap suffixOps : List (Input T X R Unit)}
-    (prefixPath : Path M M.initial pre q)
-    (sourceWrite : M.edge q (.write sourceThread x a) s)
-    (gapPath : Path M s gap p)
-    (read : M.edge p (.read readThread x src) u)
-    (committed : ScanRun M u suffixOps f x ⟨.hidden, target, .thread readThread⟩)
-    (targetOrigin : origin gap target = some a) (earlyOrigin : origin gap src = some a) :
-    Unsafe M := by
-  have afterRead := ScanRun.prepend_hidden_read read committed
-  have scan := ScanRun.prepend_register gapPath afterRead targetOrigin earlyOrigin
-  exact ⟨pre, q, s, sourceThread, x, a, prefixPath, sourceWrite, Or.inr scan.fact⟩
-
 end RA.Algorithm2
